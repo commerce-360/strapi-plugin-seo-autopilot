@@ -1,0 +1,42 @@
+{
+	"name": "emdash-plugin-seo-autopilot",
+	"version": "0.3.0",
+	"private": true,
+	"type": "module",
+	"license": "MIT",
+	"main": "dist/index.js",
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"import": "./dist/index.js"
+		},
+		"./plugin": "./dist/plugin.js",
+		"./admin": "./dist/admin.js"
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"build": "tsdown",
+		"dev": "tsdown --watch",
+		"typecheck": "tsc --noEmit"
+	},
+	"peerDependencies": {
+		"@cloudflare/kumo": "^2.19.0",
+		"@phosphor-icons/react": "^2.1.10",
+		"echarts": "^6.0.0",
+		"emdash": ">=1.5.0",
+		"react": "^19.0.0"
+	},
+	"devDependencies": {
+		"@cloudflare/kumo": "^2.19.0",
+		"@emdash-cms/blocks": "^1.5.0",
+		"@phosphor-icons/react": "^2.1.10",
+		"@types/react": "^19.0.0",
+		"echarts": "^6.0.0",
+		"emdash": "^1.5.0",
+		"react": "^19.0.0",
+		"tsdown": "^0.20.3",
+		"typescript": "^5.9.0"
+	}
+}

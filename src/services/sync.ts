@@ -1,0 +1,200 @@
+/** Daily Search Console and GA4 snapshots. One document per page and per query, so storage stays bounded. */
+import type { PluginContext } from "emdash";
+import { clickChange, pagePath, trafficStatus } from "../lib/format";
+import { loadSettings } from "../lib/settings";
+import { hashId, now, queryAll, replaceRows, store } from "../lib/store";
+import type { DailyTotal, PageSnapshot, QuerySnapshot, QueryStats } from "../types";
+import { daysAgo, ga4Enabled, ga4LandingPages, ga4PageViews, googleToken, gscEnabled, searchAnalytics, type SearchRow } from "./google";
+
+export const DAILY_KEY = "gsc:daily";
+export const GSC_KEY = "gsc:synced";
+export const VIEWS_KEY = "ga4:views";
+
+const MAX_PAGES = 300;
+const MAX_QUERIES = 300;
+const QUERIES_PER_PAGE = 50;
+/** A query is cannibalized when a second page takes this share of its impressions. */
+const SHARE = 0.2;
+const MIN_IMPRESSIONS = 10;
+
+export const pageId = (url: string) => hashId(pagePath(url));
+
+const byTraffic = (a: { clicks: number; impressions: number }, b: { clicks: number; impressions: number }) =>
+	b.clicks - a.clicks || b.impressions - a.impressions;
+
+interface Totals {
+	clicks: number;
+	impressions: number;
+	/** Impression-weighted position, summed. */
+	weighted: number;
+}
+
+function add(map: Map<string, Totals>, key: string, row: SearchRow): void {
+	const total = map.get(key) ?? { clicks: 0, impressions: 0, weighted: 0 };
+	total.clicks += row.clicks;
+	total.impressions += row.impressions;
+	total.weighted += row.position * row.impressions;
+	map.set(key, total);
+}
+
+const stats = (t: Totals) => ({
+	clicks: t.clicks,
+	impressions: t.impressions,
+	position: t.impressions ? t.weighted / t.impressions : 0,
+});
+
+/** Build both snapshots from raw rows. Pure, so it can be checked without Google. */
+export function snapshots(current: SearchRow[], previous: SearchRow[], pairs: SearchRow[], updatedAt: string) {
+	// Several URLs (fragments, trailing slashes) can share one path.
+	const totals = new Map<string, Totals>();
+	const before = new Map<string, Totals>();
+	const urls = new Map<string, string>();
+	for (const row of current) {
+		const path = pagePath(row.keys[0]!);
+		add(totals, path, row);
+		if (!urls.has(path)) urls.set(path, row.keys[0]!.split("#")[0]!);
+	}
+	for (const row of previous) {
+		const path = pagePath(row.keys[0]!);
+		add(before, path, row);
+		if (!urls.has(path)) urls.set(path, row.keys[0]!.split("#")[0]!);
+	}
+
+	const perPage = new Map<string, Map<string, Totals>>();
+	const perQuery = new Map<string, Map<string, Totals>>();
+	for (const row of pairs) {
+		const path = pagePath(row.keys[0]!);
+		const query = row.keys[1]!;
+		const queries = perPage.get(path) ?? new Map<string, Totals>();
+		add(queries, query, row);
+		perPage.set(path, queries);
+		const paths = perQuery.get(query) ?? new Map<string, Totals>();
+		add(paths, path, row);
+		perQuery.set(query, paths);
+	}
+
+	const empty: Totals = { clicks: 0, impressions: 0, weighted: 0 };
+	const pages: PageSnapshot[] = [...urls.keys()]
+		.map((path) => {
+			const now = stats(totals.get(path) ?? empty);
+			const prior = before.get(path) ?? empty;
+			const queries: QueryStats[] = [...(perPage.get(path) ?? [])]
+				.map(([query, t]) => ({ query, ...stats(t) }))
+				.sort(byTraffic)
+				.slice(0, QUERIES_PER_PAGE);
+			return {
+				path,
+				url: urls.get(path)!,
+				...now,
+				ctr: now.impressions ? now.clicks / now.impressions : 0,
+				prevClicks: prior.clicks,
+				prevImpressions: prior.impressions,
+				change: clickChange(now.clicks, prior.clicks),
+				status: trafficStatus(now.clicks, prior.clicks),
+				topQuery: queries[0]?.query ?? "",
+				queries,
+				updatedAt,
+			};
+		})
+		// Pages that lost all traffic still matter, so earlier clicks count in the cut.
+		.sort((a, b) => b.clicks + b.prevClicks - (a.clicks + a.prevClicks) || b.impressions - a.impressions)
+		.slice(0, MAX_PAGES);
+
+	const queries: QuerySnapshot[] = [...perQuery]
+		.map(([query, paths]) => {
+			const list = [...paths].map(([path, t]) => ({ path, ...stats(t) })).sort(byTraffic);
+			const sum = list.reduce(
+				(t, p) => ({ clicks: t.clicks + p.clicks, impressions: t.impressions + p.impressions, weighted: t.weighted + p.position * p.impressions }),
+				{ ...empty },
+			);
+			const competing = list
+				.slice(1)
+				.filter((p) => p.impressions >= MIN_IMPRESSIONS && p.impressions >= sum.impressions * SHARE)
+				.map((p) => p.path);
+			return {
+				query,
+				...stats(sum),
+				ctr: sum.impressions ? sum.clicks / sum.impressions : 0,
+				bestPath: list[0]!.path,
+				competing,
+				updatedAt,
+			};
+		})
+		.sort(byTraffic)
+		.slice(0, MAX_QUERIES);
+	return { pages, queries };
+}
+
+export async function syncSearchConsole(ctx: PluginContext): Promise<string> {
+	const s = await loadSettings(ctx);
+	if (!gscEnabled(s)) return "Search Console is not set up";
+	const token = await googleToken(ctx, s);
+	// Google's data lags by about three days.
+	const window = { startDate: daysAgo(30), endDate: daysAgo(3) };
+	const [current, previous, pairs, daily] = await Promise.all([
+		searchAnalytics(ctx, s, token, { ...window, dimensions: ["page"] }),
+		searchAnalytics(ctx, s, token, { startDate: daysAgo(58), endDate: daysAgo(31), dimensions: ["page"] }),
+		searchAnalytics(ctx, s, token, { ...window, dimensions: ["page", "query"], rowLimit: 10_000 }),
+		searchAnalytics(ctx, s, token, { startDate: daysAgo(486), endDate: daysAgo(3), dimensions: ["date"] }),
+	]);
+	const next = snapshots(current, previous, pairs, now());
+	const db = store(ctx);
+	const [oldPages, oldQueries] = await Promise.all([queryAll(db.pages, {}, 1_000), queryAll(db.queries, {}, 1_000)]);
+	// GA4 numbers come from another job and survive this one.
+	const ga4 = new Map(oldPages.map((row) => [row.id, row.data.ga4]));
+	await replaceRows(
+		db.pages,
+		oldPages.map((r) => r.id),
+		next.pages.map((page) => {
+			const id = pageId(page.path);
+			const kept = ga4.get(id);
+			return { id, data: kept ? { ...page, ga4: kept } : page };
+		}),
+	);
+	await replaceRows(
+		db.queries,
+		oldQueries.map((r) => r.id),
+		next.queries.map((query) => ({ id: hashId(query.query), data: query })),
+	);
+	const series: DailyTotal[] = daily.map((r) => ({
+		date: r.keys[0]!,
+		clicks: r.clicks,
+		impressions: r.impressions,
+		ctr: r.ctr,
+		position: r.position,
+	}));
+	await ctx.kv.set(DAILY_KEY, series);
+	await ctx.kv.set(GSC_KEY, { at: now(), property: s.gscSiteUrl });
+	await defaultKeywords(ctx, next.pages);
+	return `Synced ${next.pages.length} pages and ${next.queries.length} queries`;
+}
+
+/** A post's default keyword is its top query. Tracked or hand-picked keywords are left alone. */
+async function defaultKeywords(ctx: PluginContext, pages: PageSnapshot[]): Promise<void> {
+	const top = new Map(pages.map((p) => [p.path, p.topQuery]));
+	const { tracked } = store(ctx);
+	for (const { id, data } of await queryAll(tracked)) {
+		const keyword = top.get(pagePath(data.url));
+		if (!keyword || keyword === data.keyword || data.tracking || data.keywordManual) continue;
+		await tracked.put(id, { ...data, keyword, history: [], position: null, delta7: null, delta30: null });
+	}
+}
+
+export async function syncAnalytics(ctx: PluginContext): Promise<string> {
+	const s = await loadSettings(ctx);
+	if (!ga4Enabled(s)) return "GA4 is not set up";
+	const token = await googleToken(ctx, s);
+	const [rows, views] = await Promise.all([ga4LandingPages(ctx, s, token), ga4PageViews(ctx, s, token)]);
+	await ctx.kv.set(VIEWS_KEY, views);
+	const byId = new Map(rows.map((row) => [pageId(row.path), row]));
+	const { pages } = store(ctx);
+	const stored = await queryAll(pages);
+	const changed = stored.flatMap(({ id, data }) => {
+		const row = byId.get(id);
+		if (!row && !data.ga4) return [];
+		const { ga4: _, ...rest } = data;
+		return [{ id, data: row ? { ...rest, ga4: { sessions: row.sessions, engagementRate: row.engagementRate, keyEvents: row.keyEvents } } : rest }];
+	});
+	for (let i = 0; i < changed.length; i += 50) await pages.putMany(changed.slice(i, i + 50));
+	return `Added GA4 data to ${changed.filter((c) => "ga4" in c.data).length} pages`;
+}

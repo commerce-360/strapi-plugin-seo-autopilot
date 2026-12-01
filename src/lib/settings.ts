@@ -1,0 +1,104 @@
+import type { PluginContext } from "emdash";
+import type { Settings } from "../types";
+import { isProvider, JSON_MODES, PROVIDERS, type JsonMode } from "./providers";
+
+export const SECRET_KEYS = [
+	"dataforseoLogin",
+	"dataforseoPassword",
+	"tregToken",
+	"llmApiKey",
+	"gscServiceAccount",
+	"pagespeedKey",
+	"mailflareKey",
+] as const;
+
+export const TEXT_KEYS = [
+	"dataforseoVia",
+	"llmProvider",
+	"llmBaseUrl",
+	"llmJsonMode",
+	"llmModel",
+	"writerModel",
+	"languageCode",
+	"draftCollection",
+	"trackedCollections",
+	"gscSiteUrl",
+	"ga4PropertyId",
+	"digestTo",
+	"mailflareUrl",
+	"mailflareFrom",
+	"mailflareMailboxId",
+	"brandTerms",
+] as const;
+
+/** One `list()` call keeps subrequests low. */
+export async function loadSettings(ctx: PluginContext): Promise<Settings> {
+	const stored = new Map((await ctx.settings.list()).map((entry) => [entry.key, entry.value]));
+	const text = (key: string, fallback = "") => {
+		const value = stored.get(key);
+		return typeof value === "string" && value.trim() ? value.trim() : fallback;
+	};
+	const chosen = text("llmProvider");
+	const provider = isProvider(chosen) ? chosen : "anthropic";
+	const preset = PROVIDERS[provider];
+	const jsonMode = text("llmJsonMode");
+	const model = text("llmModel", preset.model);
+	const list = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
+	const amount = (key: string) => Math.max(0, Number(stored.get(key)) || 0);
+	const day = stored.get("digestDay");
+	return {
+		dataforseoVia: text("dataforseoVia") === "treg" ? "treg" : "direct",
+		tregToken: text("tregToken"),
+		dataforseoLogin: text("dataforseoLogin"),
+		dataforseoPassword: text("dataforseoPassword"),
+		llmProvider: provider,
+		llmBaseUrl: preset.baseUrl || text("llmBaseUrl").replace(/\/+$/, "").replace(/\/chat\/completions$/, ""),
+		llmJsonMode: Object.hasOwn(JSON_MODES, jsonMode) ? (jsonMode as JsonMode) : "schema",
+		llmModel: model,
+		llmApiKey: text("llmApiKey"),
+		targetDomain: siteDomain(ctx.site?.url, text("gscSiteUrl")),
+		locationCode: Number(stored.get("locationCode")) || 2840,
+		languageCode: text("languageCode", "en"),
+		draftCollection: text("draftCollection", "blog"),
+		trackedCollections: list(text("trackedCollections", "blog")),
+		gscServiceAccount: text("gscServiceAccount"),
+		gscSiteUrl: text("gscSiteUrl"),
+		// A preset without a separate writing model follows the chosen main model.
+		writerModel: text("writerModel", preset.writerModel === preset.model ? model : preset.writerModel),
+		ga4PropertyId: text("ga4PropertyId").replace(/^properties\//, ""),
+		pagespeedKey: text("pagespeedKey"),
+		budgetUsd: amount("budgetUsd"),
+		budgetTokens: amount("budgetTokens"),
+		digestTo: text("digestTo"),
+		digestDay: typeof day === "number" ? day : -1,
+		mailflareUrl: text("mailflareUrl").replace(/\/+$/, ""),
+		mailflareKey: text("mailflareKey"),
+		mailflareFrom: text("mailflareFrom"),
+		mailflareMailboxId: text("mailflareMailboxId"),
+		brandTerms: list(text("brandTerms")),
+	};
+}
+
+/** Hosts that only exist on the machine or network the site runs on. */
+const LOCAL = /^(localhost|[^:/]+\.(localhost|local|test)|\d+\.\d+\.\d+\.\d+|\[)(:|$)|^[^.]*$/;
+
+/**
+ * Our public domain: the site URL set in the CMS, else the Search Console property
+ * (a local site has no public URL). Empty when neither gives one.
+ */
+export function siteDomain(siteUrl = "", gscProperty = ""): string {
+	for (const candidate of [siteUrl, gscProperty.replace(/^sc-domain:/, "")]) {
+		const domain = normalizeDomain(candidate).replace(/:\d+$/, "");
+		if (domain && !LOCAL.test(domain)) return domain;
+	}
+	return "";
+}
+
+export function normalizeDomain(input: string): string {
+	return input
+		.trim()
+		.toLowerCase()
+		.replace(/^[a-z]+:\/\//, "")
+		.replace(/^www\./, "")
+		.replace(/[/?#].*$/, "");
+}
