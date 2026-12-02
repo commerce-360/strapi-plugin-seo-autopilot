@@ -130,6 +130,6 @@ export async function runNextStep(ctx: PluginContext): Promise<string> {
 	}
 }
 
-export async function startAudit(ctx: PluginContext, postKey: string, post: TrackedPost): Promise<void> {
-	await enqueue(ctx, { kind: "audit", keyword: post.keyword, postKey });
+export async function startAudit(ctx: PluginContext, postKey: string, post: TrackedPost): Promise<string> {
+	return enqueue(ctx, { kind: "audit", keyword: post.keyword, postKey });
 }

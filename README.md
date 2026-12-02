@@ -1,6 +1,8 @@
 # SEO Autopilot for EmDash
 
-Native EmDash plugin with React admin pages. Google Search Console is the main data source for your own site; DataForSEO covers competitors, search results, crawls and AI visibility.
+Native EmDash plugin with React admin pages. It measures how a site does in search and in AI answers (keywords, intents, competitors, citations) and lists the actions that raise those numbers.
+
+Google Search Console is the main data source for your own site; DataForSEO covers keyword metrics, competitors, search results, crawls, AI answers and backlinks. Each number shows its source: **GSC** (measured), **DFS** (DataForSEO estimate) or **AI** (the model's reading). Where Search Console and DataForSEO both have a value, Search Console wins.
 
 ## What it does
 
@@ -8,15 +10,60 @@ The admin sidebar gets one **SEO Autopilot** link; a bar on top of each page swi
 
 | Page | Does | Data | Cost |
 | --- | --- | --- | --- |
-| Overview | GA4 page views and live users; clicks, impressions, CTR and position over a chosen date range; health scores; AI Overview citations; number boxes can be dragged into any order (remembered per browser); queries by position; one ranked list of next actions | Search Console, GA4, DataForSEO estimate | Free (estimate billed) |
-| Performance | Pages with their queries, queries with cannibalization, GA4 conversions, daily rank tracking per opted-in keyword, index status, learned guidelines | Search Console, URL Inspection, GA4, DataForSEO | Free; tracking cheap |
-| Research | Keyword research with LLM clustering, topic map, up to 3 competitors with suggestions, AI visibility | DataForSEO, LLM | Billed |
-| Writer | Draft jobs with internal links, source links, cost estimate and monthly spend | DataForSEO, LLM | Billed |
-| Site health | On-page checks, crawl, Core Web Vitals, each with a score | Local content, DataForSEO OnPage, CrUX, PageSpeed | Free; crawl cheap |
-| Settings | Credentials, budgets, weekly digest, setup check | | |
+| Overview | Site profile, scorecards (audit, keywords, intents, AI visibility, competitors, backlinks), keywords by position over time, top opportunities | Stored data | Free; site analysis billed |
+| Opportunities | Every suggestion as a rule over stored data, grouped into content, links and technical, with one action per row | Stored data | Free |
+| Keywords | Organic keywords with filters, top pages, site structure, daily tracking, keyword lists, research and topic map | Search Console, DataForSEO, LLM | Refresh and research billed; tracking cheap |
+| Competitors | Up to 3 competitors with suggestions, traffic share, content gap, common keywords, link intersect | DataForSEO | Billed |
+| AI visibility | Buyer questions checked in Google AI Overviews and ChatGPT, cited domains, brand mentions | DataForSEO, LLM | Billed |
+| Backlinks | Backlink and linking website totals, a table of referring pages with anchor and target grouped by site, recent links, broken links, anchors, new and lost per month. Off by default | DataForSEO | Billed |
+| Audit | On-page checks, crawl, Core Web Vitals (each with a score), internal links | Local content, DataForSEO OnPage, CrUX, PageSpeed | Free; crawl cheap |
+| Writer | Draft and refresh jobs with internal links, source links, cost estimate and monthly spend | DataForSEO, LLM | Billed |
+| Queue | Weekly slots that start queued articles and refreshes | Stored data | Billed per started item |
+| Performance | GA4 page views and live users; clicks, impressions, CTR and position over a chosen date range; pages, queries, conversions, index status, learned guidelines | Search Console, URL Inspection, GA4, DataForSEO estimate | Free (estimate billed) |
+| Settings | Credentials, budgets, backlinks switch, weekly digest, setup check | | |
 | Editor panel | Search performance, title and description rewrites, internal links, content score, competitor diff | Search Console, DataForSEO, LLM | Billed |
 
-Not included: backlinks and domain authority (DataForSEO's Backlinks API has a monthly minimum), Google Indexing API (job postings and livestreams only) and IndexNow (needs a file at the site root). AI visibility covers Google AI Overviews and ChatGPT, the platforms DataForSEO LLM Mentions offers.
+### Setup
+
+On first use, opening Overview goes to the **Analyze your site** page, with the steps on the left: connect services, connect Google, run analysis, review results, competitors, keywords to track. A completed step opens the next one; Google, competitors and keywords can be skipped. **Run setup again**, at the bottom of Overview, reopens it with saved values kept. The arrow beside the title leaves it for Overview; Back and Continue stay at the bottom. Keywords are suggested from brand terms, products and seed keywords, opportunities and Search Console queries. Competitors carry an AI likelihood score from 0 (unlikely) to 100 (close competitor), and keywords an AI relevance score on the same scale.
+
+**Analyze your site** reads published entries from the tracked collections, plus Search Console and GA4 data when connected. Nothing is crawled. One AI request produces a profile (summary, audience, products, topic pillars, brand terms, seed keywords, likely competitors) that you can edit; a second request scores the suggested keywords. Research, competitor suggestions, buyer questions and drafts use it. Analyzing again is suggested after 10 new posts.
+
+### Content queue
+
+Tick rows on **Opportunities** and use **Add to queue**. A row whose action is Write queues a new article, one whose action is Refresh queues a refresh audit of that post; other rows cannot be queued. On the **Queue** page choose weekdays and an hour (UTC), the format and length, then reorder, remove or **Start now**. Each slot starts the first item, which then runs as a writer job: a draft or a refresh proposal. Nothing is published. The schedule is off until days are chosen, can be paused, and is checked every 15 minutes; a slot missed by more than a day is skipped. Every started item spends DataForSEO and AI credit within the monthly caps. The queue holds up to 100 items.
+
+**Automation** (Queue page, all off by default, each stopped by Pause):
+
+- **Fill the queue**: when fewer than the chosen number of items wait, the best opportunities with a click estimate are added, skipping a keyword that overlaps a post or queued item we already have and any post refreshed in the last 60 days.
+- **Publish drafts that pass the checks**: a draft is published after the hold time, at most the chosen number a week. Checks: 600 or more words, two or more headings, the keyword mentioned, a title up to 70 characters, a 50 to 170 character description, no `[source needed]`, no placeholder text, only HTTPS or published internal links, and no near copy of a published title. A draft that fails stays a draft with the reasons listed; **Publish now** overrides. Needs a host that lets plugins publish.
+- **Refresh posts that earn nothing**: posts are read at 28 and 56 days from Search Console. One with under 5 clicks that ranks below 20 is queued first for a refresh audit, and when it finishes the proposal's missing sections and description are added to the live post (a failure leaves the proposal in the editor panel).
+- **Learned weights**: per intent, real clicks against the estimate (needs 3 posts, kept between 0.5 and 1.5) adjust how rows are ranked.
+
+### Opportunity rules
+
+| Group | Rules |
+| --- | --- |
+| Content | Low-hanging fruit, easy wins, AI Overviews and snippets, content gap, missing from AI answers, declining traffic, stale pages, cannibalization, low click rate |
+| Links | Internal link opportunities, generic link text, link intersect (backlinks), broken backlinks (backlinks) |
+| Technical | Critical audit errors, not indexed |
+
+Each rule's condition is shown on the Opportunities page. A rule is empty until its data exists.
+
+Low-hanging fruit, AI Overviews and snippets, and cannibalization list one row per page.
+
+Each list has a column per number it knows; numbers from 1,000 are shortened, with the exact one on hover. Headers sort the listed rows. Ticked rows save their keywords to a keyword list named after the rule.
+
+Rows show estimated extra clicks a month where a rule can tell: reaching position 3 on a page we improve, position 5 with a new page, recovering lost clicks, or reaching the usual click rate. Typical click rates by position are used, so read the number as a way to order work, not a forecast. Ordering weights the clicks by relevance, intent (transactional, then commercial, then informational) and, for keyword rows we have to rank for, difficulty. Top lists show each page once and keep two places for rows without an estimate.
+
+Keyword rules (low-hanging fruit, easy wins, AI Overviews and snippets, content gap, cannibalization) share one filter:
+
+- Our own brand and its misspellings are left out.
+- Navigational searches and competitor brand names are left out, unless the search is a comparison ("alternative", "vs", "migrate").
+- Keywords need an AI relevance score of 50 or more. Scores are added on a keyword refresh, on adding a competitor, and with **Score keywords**. Ideas and competitor keywords stay hidden until scored; keywords we rank for show until a score rules them out. Without an AI key, new keywords must share a word with a topic pillar or seed keyword.
+- Content gap skips competitors with an AI score under 60.
+
+Not included: Google Indexing API (job postings and livestreams only) and IndexNow (needs a file at the site root). AI visibility covers Google AI Overviews and ChatGPT only.
 
 AI output is only ever saved as a **new draft**, or proposed as an editor patch you review and save.
 
@@ -25,14 +72,20 @@ AI output is only ever saved as a **new draft**, or proposed as an editor patch 
 | Task | When | Notes |
 | --- | --- | --- |
 | Writer and refresh jobs | every minute | one step per run |
+| Content queue | every 15 minutes | fills the queue when on, starts the first item when a slot is due |
+| Auto-publish | every 30 minutes | checks queued drafts, publishes when on, applies finished refreshes |
+| Post results | daily | reads posts at 28 and 56 days, queues refreshes, learns weights |
 | Rank checks | every 10 minutes | collects results, queues keywords older than 22 hours |
-| On-page checks | 05:00 daily | also lists new published posts |
-| Search Console sync | 06:00 daily | 300 pages, 300 queries, 16 months of daily totals |
+| Buyer questions | every 10 minutes | 4 checks per run, each question monthly (billed, after the first manual check) |
+| On-page checks | 05:00 daily | also lists new published posts and finds internal link ideas |
+| Search Console sync | 06:00 daily | 300 pages, 300 queries, 16 months of daily totals, a monthly position snapshot |
 | GA4 sync | 06:30 daily | |
 | Digest | 08:00 on the chosen weekday | |
 | URL Inspection | every 15 minutes | 5 per run, 50 a day, each post weekly |
 | Speed | every 20 minutes | one of the top 20 pages, each weekly |
 | Crawl | hourly check | starts monthly (billed, once DataForSEO is set up), up to 500 pages |
+| Keyword refresh | 07:30 daily check | monthly (billed), only after the first refresh by hand |
+| Backlink refresh | 07:45 daily check | monthly (billed), only with backlinks on and after the first refresh by hand |
 
 ## Local development
 
@@ -83,16 +136,24 @@ The admin pages are styled with the classes already in the EmDash admin styleshe
 - **Draft collection** and **Tracked collections** default to `blog`. The body field is detected from the schema: a `portableText` field gets Portable Text; a `text` field named `content` or `body` gets Markdown.
 - **Google**: create a Cloud service account and enable the Search Console API (and, optionally, the Google Analytics Data API). Add the account's email as a user of the Search Console property and as a Viewer of the GA4 property. Paste the JSON key, the property (`sc-domain:example.com`) and the GA4 property ID.
 - **Speed**: an API key with the Chrome UX Report API and PageSpeed Insights API enabled.
-- **Budget**: monthly caps for DataForSEO spend (from the `cost` in each response) and LLM tokens. When a cap is reached, billed calls fail and jobs wait.
+- **Budget**: monthly caps for DataForSEO spend (from the `cost` in each response) and LLM tokens. When a cap is reached, billed calls fail and jobs wait. **Ranked keywords per refresh** (default and maximum 1,000) limits the keyword refresh, which DataForSEO bills per row.
+- **Backlinks** (DataForSEO section, off by default): with your own DataForSEO account, the Backlinks API needs a separate subscription with a monthly minimum. Treg bills per call from its prepaid balance; it may not relay every backlink endpoint, and a section that cannot be read is reported on the page and left out.
 - **Digest**: sent through a Mailflare send API (URL, API key, sender address, mailbox ID). Sending through the site's EmDash mailer is disabled: the plugin does not request `email:send`.
 - Settings has a menu on the right that switches between sections. Under every field a "See …" link shows what it is and where to get it.
 - **Activity log** (bottom of Settings) shows the latest run of each task. It loads when opened.
 - Use **Settings → Check each API** to see which permission is missing.
 - DataForSEO prices change; check the current list before setting caps.
 
+## Upgrading from 0.3
+
+- Site health is now **Audit**; Research is split into **Keywords**, **Competitors** and **AI visibility**.
+- Analytics moved from Overview to **Performance**; tracked keywords moved from Performance to **Keywords → Tracked**.
+- Next actions are replaced by **Opportunities**.
+- New data appears after you analyze your site, refresh keywords, run the audit and sync Search Console. Billed refreshes start repeating monthly only after you run them once.
+
 ## Upgrading from 0.2
 
-- Rank tracking is now opt-in per keyword (Performance → Tracked keywords). Posts tracked before are listed but no longer checked until you turn them on.
+- Rank tracking is now opt-in per keyword (Keywords → Tracked). Posts tracked before are listed but no longer checked until you turn them on.
 - Keywords taken from slugs are replaced by each post's top Search Console query on the next sync.
 - Run the on-page check once: it completes old post records.
 
@@ -113,12 +174,15 @@ This is a native plugin: it runs inside the site's Worker, **not in a sandbox**.
 - Jobs run one step per invocation to stay within request time limits. A draft takes about 8 to 12 minutes through cron, depending on length.
 - Slow API responses can still time out. A step is tried 3 times, then the job shows **Retry**.
 - A rate limit (HTTP 429, or DataForSEO 40202/40209) pauses that service until the retry time.
+- A keyword refresh reads the top ranked keywords only, metrics for up to 700 Search Console queries, and ideas from your profile's seeds and pillars.
+- Backlink lists are capped to the top rows DataForSEO returns, not a full export.
+- At most 30 buyer questions and 20 keyword lists of 200 keywords.
 - On-page checks cover up to 200 published entries across 5 collections. Orphan and link counts consider links inside entry bodies only, not navigation or index pages.
 - Page paths for links and the sitemap check come from each collection's URL pattern.
 - Content score compares your text with the headings of the competitor pages already fetched.
 - Models: with Anthropic, briefs and analysis default to `claude-opus-5-5` and section writing to `claude-sonnet-5-5`, both at effort `low`. OpenAI and OpenRouter default to `gpt-4.1-mini`.
 - Drafts may link to your published pages and to the pages read from the search results. Claims without a source are marked `[source needed]`.
-- Competitor and search text is untrusted: it is marked as data in prompts, HTML is stripped from output, links are limited to the addresses offered, and learned guidelines can be removed on Performance.
+- Competitor and search text is untrusted: it is marked as data in prompts, HTML is stripped from output, links are limited to the addresses offered, and learned guidelines can be removed on Performance. The site profile is built from your content and search queries, and is shown for review.
 
 ## Publishing
 

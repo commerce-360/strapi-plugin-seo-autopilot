@@ -41,8 +41,8 @@ export function Settings() {
 						{!data && !error && <Loader aria-label="Loading" />}
 						{data && ready && (
 							<>
-								{isSection(active) && <Note>Secrets are encrypted and never shown again. Leave one empty to keep it.</Note>}
 								<Sections data={data} ready={ready} busy={busy} run={run} active={active} />
+								{isSection(active) && <Note>Secrets are encrypted and never shown again. Leave one empty to keep it.</Note>}
 								{/* Hidden, not removed, so check results survive a visit to another page. */}
 								<div className={active === "Setup check" ? "" : "hidden"}>
 									<SetupCheck busy={busy} run={run} />
@@ -133,7 +133,7 @@ function MenuItem({ title, ready, current, onClick }: {
 }
 
 /** Whether each section has what it needs. */
-function readiness({ values, saved }: Data): Record<SectionTitle, boolean> {
+export function readiness({ values, saved }: Data): Record<SectionTitle, boolean> {
 	return {
 		Site: Boolean(values.targetDomain),
 		DataForSEO: values.dataforseoVia === "treg" ? saved.tregToken : saved.dataforseoLogin && saved.dataforseoPassword,
@@ -144,7 +144,7 @@ function readiness({ values, saved }: Data): Record<SectionTitle, boolean> {
 	};
 }
 
-function Sections({ data, ready, busy, run, active }: {
+export function Sections({ data, ready, busy, run, active }: {
 	data: Data;
 	ready: Record<SectionTitle, boolean>;
 	busy: string;
@@ -169,11 +169,6 @@ function Sections({ data, ready, busy, run, active }: {
 			>
 				{(field) => (
 					<>
-						<Note>
-							{values.targetDomain
-								? `Domain: ${values.targetDomain} (from your site URL, or the Search Console property)`
-								: "No public domain yet. Set the site URL in the CMS settings, or add the Search Console property under Google."}
-						</Note>
 						<Item help={HELP.trackedCollections}>
 							<Input className="w-full" label="Tracked collections (comma separated)" {...field("trackedCollections")} />
 						</Item>
@@ -189,6 +184,11 @@ function Sections({ data, ready, busy, run, active }: {
 						<Item help={HELP.brandTerms}>
 							<Input className="w-full" label="Brand and product terms (comma separated)" {...field("brandTerms")} />
 						</Item>
+						<Note>
+							{values.targetDomain
+								? `Domain: ${values.targetDomain} (from your site URL, or the Search Console property)`
+								: "No public domain yet. Set the site URL in the CMS settings, or add the Search Console property under Google."}
+						</Note>
 					</>
 				)}
 			</Section>
@@ -197,7 +197,13 @@ function Sections({ data, ready, busy, run, active }: {
 				title="DataForSEO"
 				checkable
 				ready={ready.DataForSEO}
-				initial={{ dataforseoVia: values.dataforseoVia, dataforseoLogin: "", dataforseoPassword: "", tregToken: "" }}
+				initial={{
+					dataforseoVia: values.dataforseoVia,
+					dataforseoLogin: "",
+					dataforseoPassword: "",
+					tregToken: "",
+					backlinks: values.backlinks ? "on" : "off",
+				}}
 			>
 				{(field, set) => (
 					<>
@@ -223,6 +229,18 @@ function Sections({ data, ready, busy, run, active }: {
 									<Input className="w-full" label="API password" {...secret(saved.dataforseoPassword)} {...field("dataforseoPassword")} />
 								</Item>
 							</>
+						)}
+						<Item help={HELP.backlinks}>
+							<Select
+								label="Backlinks"
+								className="w-full"
+								value={field("backlinks").value}
+								onValueChange={(value) => set("backlinks", String(value))}
+								items={{ off: "Off", on: "On" }}
+							/>
+						</Item>
+						{field("backlinks").value === "on" && field("dataforseoVia").value === "direct" && (
+							<Note>With your own DataForSEO account, the Backlinks API needs its own subscription with a monthly minimum.</Note>
 						)}
 					</>
 				)}
@@ -336,12 +354,19 @@ function Sections({ data, ready, busy, run, active }: {
 				title="Budget"
 				note={`Used this month: $${(data.spend.microUsd / 1_000_000).toFixed(2)}, ${number(data.spend.tokens)} tokens`}
 				ready={ready.Budget}
-				initial={{ budgetUsd: String(values.budgetUsd), budgetTokens: String(values.budgetTokens) }}
+				initial={{
+					budgetUsd: String(values.budgetUsd),
+					budgetTokens: String(values.budgetTokens),
+					keywordLimit: String(values.keywordLimit),
+				}}
 			>
 				{(field) => (
 					<>
 						<Item help={HELP.budgetUsd}>
 							<Input className="w-full" label="Monthly DataForSEO cap in USD (0 = none)" type="number" min={0} step="0.5" {...field("budgetUsd")} />
+						</Item>
+						<Item help={HELP.keywordLimit}>
+							<Input className="w-full" label="Ranked keywords per refresh (up to 1000)" type="number" min={1} max={1000} {...field("keywordLimit")} />
 						</Item>
 						<Item help={HELP.budgetTokens}>
 							<Input className="w-full" label="Monthly LLM token cap (0 = none)" type="number" min={0} step={1000} {...field("budgetTokens")} />
@@ -425,6 +450,9 @@ function SetupCheck({ busy, run }: { busy: string; run: Run }) {
 
 const SERVICES: Record<TaskName, string> = {
 	jobs: "Writer jobs",
+	queue: "Content queue",
+	publish: "Auto-publish",
+	outcomes: "Post results",
 	ranks: "Rank check",
 	audit: "On-page check",
 	sync: "Search Console",
@@ -433,13 +461,16 @@ const SERVICES: Record<TaskName, string> = {
 	inspect: "Index inspection",
 	speed: "Speed",
 	crawl: "Site crawl",
+	keywords: "Keyword refresh",
+	prompts: "AI answers",
+	backlinks: "Backlinks",
 };
 
 function ActivityLog() {
 	return (
 		<Card>
-			<Note>Latest run of each task.</Note>
 			<ActivityRows />
+			<Note>Latest run of each task.</Note>
 		</Card>
 	);
 }
@@ -541,7 +572,6 @@ function Section({ title, note, ready, initial, checkable, action, busy, run, ac
 	if (active !== title) return null;
 	return (
 		<form className="flex w-full flex-col gap-5" onSubmit={(e) => void submit(e)}>
-			{note && <Note>{note}</Note>}
 			{children(field, set)}
 			<CheckResults checks={checks} />
 			<div className="flex flex-wrap items-center justify-end gap-3">
@@ -564,6 +594,7 @@ function Section({ title, note, ready, initial, checkable, action, busy, run, ac
 					Save {title}
 				</Button>
 			</div>
+			{note && <Note>{note}</Note>}
 		</form>
 	);
 }

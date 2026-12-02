@@ -1,16 +1,19 @@
-import { Badge, Button, Input, Tabs } from "@cloudflare/kumo";
-import { Fragment, useState, type FormEvent } from "react";
-import { day, number, pagePath, percent, position, signed } from "../../lib/format";
+import { Badge, Button, Select, Tabs } from "@cloudflare/kumo";
+import { Fragment, useState } from "react";
+import { compact, day, number, pagePath, percent, position, signed } from "../../lib/format";
+import { BAND_LABELS } from "../../lib/keywords";
+import { kpis as totals } from "../../services/kpis";
 import type { PageSnapshot, TrackedPost } from "../../types";
-import type { Row, Views } from "../../views";
-import { contentHref, useView, type Run } from "../api";
-import { ActionButton, BarButton, Card, DataTable, Empty, Note, Page, TaskNote, TextLink } from "../ui";
+import type { Views } from "../../views";
+import { contentHref, useLiveUsers, useView, type Run } from "../api";
+import { Boxes, type Box } from "../boxes";
+import { TrafficChart, TrendChart, type Metric } from "../charts";
+import { ActionButton, BarButton, Card, Count, DataTable, Empty, Hint, Note, Page, Stat, TaskNote, TextLink, useHashTab } from "../ui";
 
 const TABS = [
 	{ value: "pages", label: "Pages" },
 	{ value: "queries", label: "Queries" },
 	{ value: "conversions", label: "Conversions" },
-	{ value: "keywords", label: "Tracked keywords" },
 	{ value: "index", label: "Index status" },
 	{ value: "guidelines", label: "Learned guidelines" },
 ];
@@ -21,26 +24,85 @@ interface Props {
 	run: Run;
 }
 
+/** A gain is green with a plus, a loss red with a minus. */
+function Delta({ diff, digits = 0, unit = "" }: { diff: number; digits?: number; unit?: string }) {
+	// Judged after rounding, so a change shown as zero stays neutral.
+	const shown = Number(diff.toFixed(digits));
+	const color = shown === 0 ? "" : shown > 0 ? "text-kumo-success" : "text-kumo-danger";
+	const text = (value: string) => `${shown > 0 ? "+" : ""}${value}${unit}`;
+	const exact = text(digits ? shown.toFixed(digits) : number(shown));
+	const short = digits ? exact : text(compact(shown));
+	return <span className={`font-medium ${color}`}>{short === exact ? exact : <Hint text={exact}>{short}</Hint>}</span>;
+}
+
+const RANGES: Record<string, string> = { "7": "7 days", "28": "28 days", "90": "3 months", "180": "6 months" };
+const RANGE_KEY = "seo-autopilot:range";
+
+/** The number of days the boxes cover, remembered in this browser. */
+function useRange() {
+	const [days, setDays] = useState(() => {
+		try {
+			const saved = localStorage.getItem(RANGE_KEY) ?? "";
+			return Object.hasOwn(RANGES, saved) ? Number(saved) : 28;
+		} catch {
+			return 28;
+		}
+	});
+	const choose = (value: string) => {
+		setDays(Number(value));
+		try {
+			localStorage.setItem(RANGE_KEY, value);
+		} catch {
+			// Storage can be blocked; the choice then lasts until the page is left.
+		}
+	};
+	return [days, choose] as const;
+}
+
+/** A box's change in percent, with the earlier total under it. Neither without that total. */
+const compared = (current: number, previous: number) =>
+	previous
+		? {
+				change: <Delta diff={((current - previous) / previous) * 100} unit="%" />,
+				note: (
+					<>
+						Previous: <Count value={previous} />
+					</>
+				),
+			}
+		: {};
+
 export function Performance() {
 	const { data, error, busy, run } = useView("performance");
-	const [tab, setTab] = useState("pages");
-	const sync = async (ga4: boolean) => {
-		await run("sync_now");
-		if (ga4) await run("ga4_now");
+	const [tab, setTab] = useHashTab(TABS);
+	const [days, setDays] = useRange();
+	// Without Search Console the button refreshes the billed estimate instead.
+	const source = data?.gsc ? "sync_now" : "overview_refresh";
+	const sync = async () => {
+		await run(source);
+		if (data?.ga4) await run("ga4_now");
 	};
 	return (
 		<Page
-			subtitle={data?.syncedAt ? `Search Console, synced ${day(data.syncedAt)}. Last 28 days against the 28 before.` : undefined}
+			subtitle={data?.syncedAt ? `Search Console, synced ${day(data.syncedAt)}. Tables compare the last 28 days with the 28 before.` : undefined}
 			actions={
 				data && (
-					<BarButton
-						title={data.ga4 ? "Sync Search Console and GA4" : "Sync Search Console"}
-						loading={busy === "sync_now:" || busy === "ga4_now:"}
-						disabled={Boolean(busy)}
-						onClick={() => void sync(data.ga4)}
-					>
-						Sync
-					</BarButton>
+					<>
+						<Select
+							aria-label="Date range"
+							value={String(days)}
+							onValueChange={(value) => setDays(String(value))}
+							items={RANGES}
+						/>
+						<BarButton
+							title={data.gsc ? "Sync Search Console" : "Refresh estimate (billed)"}
+							loading={busy === `${source}:` || busy === "ga4_now:"}
+							disabled={Boolean(busy)}
+							onClick={() => void sync()}
+						>
+							{data.gsc ? "Sync" : "Refresh"}
+						</BarButton>
+					</>
 				)
 			}
 			data={data}
@@ -51,17 +113,138 @@ export function Performance() {
 				return (
 					<>
 						<TaskNote label="Search Console sync" status={data.tasks.sync} />
-						<Tabs value={tab} onValueChange={setTab} tabs={TABS} />
+						<Analytics data={data} days={days} />
+						<Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} tabs={[...TABS]} />
 						{tab === "pages" && <Pages {...props} />}
 						{tab === "queries" && <Queries {...props} />}
 						{tab === "conversions" && <Conversions {...props} />}
-						{tab === "keywords" && <Keywords {...props} />}
 						{tab === "index" && <IndexStatus {...props} />}
 						{tab === "guidelines" && <Guidelines {...props} />}
 					</>
 				);
 			}}
 		</Page>
+	);
+}
+
+function LiveUsers({ users, error }: ReturnType<typeof useLiveUsers>) {
+	return (
+		<Hint text={error || "Users active in the last 30 minutes"}>
+			<span className={`text-sm ${error ? "text-kumo-danger" : "text-kumo-subtle"}`}>
+				<span className={error ? undefined : "text-kumo-success"}>●</span>{" "}
+				<span className="text-base font-semibold text-kumo-default">{users === null ? "—" : number(users)}</span>
+				<span className="hidden sm:inline"> live</span>
+			</span>
+		</Hint>
+	);
+}
+
+/** The number boxes in their default order. A box without a source of data is left out. */
+function numberBoxes(data: Views["performance"], days: number, live: ReturnType<typeof useLiveUsers>): Box[] {
+	const { views, domain } = data;
+	const kpis = totals(data.daily, days);
+	const latest = domain?.history.at(-1);
+	const boxes: Box[] = [];
+	const add = (id: string, node: Box["node"]) => boxes.push({ id, node });
+	if (data.ga4) {
+		// Page views add up over days, so any range is summed here.
+		const end = Date.parse(`${views?.at(-1)?.date}T00:00:00Z`);
+		/** Views from `from` to `to` days before the newest day, both included. */
+		const sum = (from: number, to: number) =>
+			(views ?? []).reduce((total, row) => {
+				const ago = Math.round((end - Date.parse(`${row.date}T00:00:00Z`)) / 86_400_000);
+				return ago <= from && ago >= to ? total + row.views : total;
+			}, 0);
+		const current = sum(days - 1, 0);
+		boxes.push({
+			id: "views",
+			wide: true,
+			node: (
+				<Stat
+					label="Page views"
+					value={views ? <Count value={current} /> : "—"}
+					{...(views ? compared(current, sum(2 * days - 1, days)) : { note: "Click Sync to load" })}
+					side={<LiveUsers {...live} />}
+					chart={views && <TrendChart daily={views} metric="views" days={days} />}
+				/>
+			),
+		});
+	}
+	if (kpis) {
+		const { current, previous } = kpis;
+		const trend = (metric: Metric) => <TrendChart daily={data.daily} metric={metric} days={days} />;
+		add("clicks", <Stat label="Clicks" value={<Count value={current.clicks} />} {...compared(current.clicks, previous.clicks)} chart={trend("clicks")} />);
+		add(
+			"impressions",
+			<Stat label="Impressions" value={<Count value={current.impressions} />} {...compared(current.impressions, previous.impressions)} chart={trend("impressions")} />,
+		);
+		add(
+			"ctr",
+			<Stat
+				label="CTR"
+				value={percent(current.ctr)}
+				change={previous.ctr > 0 && <Delta diff={(current.ctr - previous.ctr) * 100} digits={1} unit=" pts" />}
+				note={`Previous: ${percent(previous.ctr)}`}
+				chart={trend("ctr")}
+			/>,
+		);
+		add(
+			"position",
+			<Stat
+				label="Average position"
+				value={position(current.position)}
+				// Places gained: a smaller position is better.
+				change={current.position > 0 && previous.position > 0 && <Delta diff={previous.position - current.position} digits={1} />}
+				note={`Previous: ${position(previous.position)}`}
+				chart={trend("position")}
+			/>,
+		);
+	} else if (latest) {
+		add(
+			"traffic",
+			<Stat
+				label="Organic traffic / month (estimate)"
+				value={<Count value={latest.traffic} />}
+				note={data.gsc ? "Click Sync for real data" : "DataForSEO. Connect Search Console for real data."}
+			/>,
+		);
+		add("keywords", <Stat label="Organic keywords" value={<Count value={latest.keywords} />} />);
+		add("value", <Stat label="Estimated value" value={<Count value={latest.value} prefix="$" />} />);
+	}
+	if (data.bands.some((count) => count > 0)) {
+		add(
+			"queries",
+			<Stat
+				label="Queries by position"
+				value={
+					<span className="flex flex-col gap-1 text-sm font-normal">
+						{data.bands.map((count, i) => (
+							<span key={BAND_LABELS[i]} className="flex justify-between gap-4">
+								<span className="text-kumo-subtle">{BAND_LABELS[i]}</span>
+								<span className="font-semibold">
+									<Count value={count} />
+								</span>
+							</span>
+						))}
+					</span>
+				}
+			/>,
+		);
+	}
+	return boxes;
+}
+
+function Analytics({ data, days }: { data: Views["performance"]; days: number }) {
+	const boxes = numberBoxes(data, days, useLiveUsers(data.ga4));
+	return (
+		<>
+			{boxes.length ? <Boxes boxes={boxes} /> : <Note>No numbers yet. Connect your data in Settings, then sync.</Note>}
+			{!data.daily.length && data.domain && (
+				<Card title="Estimated traffic">
+					<TrafficChart domains={[{ name: "You", history: data.domain.history }]} />
+				</Card>
+			)}
+		</>
 	);
 }
 
@@ -161,78 +344,6 @@ function Conversions({ data: { pages, ga4 } }: Props) {
 	);
 }
 
-const rank = (post: TrackedPost) =>
-	!post.lastCheckedAt ? (post.taskId ? "queued" : "pending") : post.lastError && !post.history.length ? "error" : (post.position ?? "50+");
-
-function Keywords({ data: { posts, tasks }, busy, run }: Props) {
-	const tracked = posts.filter((p) => p.data.tracking);
-	const others = posts.filter((p) => !p.data.tracking);
-	const [editing, setEditing] = useState("");
-	const keyword = (post: Row<TrackedPost>) =>
-		editing === post.id ? (
-			<KeywordForm post={post} busy={busy} run={run} close={() => setEditing("")} />
-		) : (
-			<Button size="sm" variant="secondary" onClick={() => setEditing(post.id)}>{post.data.keyword || "Set keyword"}</Button>
-		);
-	return (
-		<>
-			<Card title={`Tracked daily (${tracked.length})`}>
-				<TaskNote label="Rank check" status={tasks.ranks} />
-				<DataTable
-					empty="No keyword is tracked. Track one below."
-					columns={["Post", "Keyword", "Position", "7d", "30d", "AI Overview", "Action"]}
-					rows={tracked.map((post) => ({
-						key: post.id,
-						cells: [
-							post.data.title,
-							keyword(post),
-							rank(post.data),
-							signed(post.data.delta7),
-							signed(post.data.delta30),
-							!post.data.aiOverview ? "—" : post.data.aiOverview.cited ? <Badge variant="success">Cites us</Badge> : post.data.aiOverview.present ? <Badge variant="secondary">Present</Badge> : "None",
-							<ActionButton id="untrack" value={post.id} busy={busy} run={run}>Stop</ActionButton>,
-						],
-					}))}
-				/>
-				{tracked.filter((p) => p.data.lastError).slice(0, 5).map((p) => (
-					<Note key={p.id}>{p.data.title}: {p.data.lastError}</Note>
-				))}
-				<div>
-					<ActionButton id="check_ranks" busy={busy} run={run} primary>Collect and queue checks now</ActionButton>
-				</div>
-				<Note>One billed Standard queue request per keyword per day, top 50 results. Positive change means the post moved up.</Note>
-			</Card>
-			<Card title="Published posts">
-				<DataTable
-					empty="Posts appear here after you publish, or after the on-page check on Site health."
-					columns={["Post", "Keyword", "Action"]}
-					rows={others.map((post) => ({
-						key: post.id,
-						cells: [post.data.title, keyword(post), <ActionButton id="track" value={post.id} busy={busy} run={run}>Track</ActionButton>],
-					}))}
-				/>
-				<Note>The default keyword is the post's top Search Console query.</Note>
-			</Card>
-		</>
-	);
-}
-
-function KeywordForm({ post, busy, run, close }: { post: Row<TrackedPost>; busy: string; run: Run; close: () => void }) {
-	const [value, setValue] = useState(post.data.keyword);
-	const submit = async (event: FormEvent) => {
-		event.preventDefault();
-		const result = await run("set_keyword", { value: post.id, values: { keyword: value } });
-		if (result?.type === "success") close();
-	};
-	return (
-		<form className="flex gap-2" onSubmit={(e) => void submit(e)}>
-			<Input aria-label="Keyword" value={value} onChange={(e) => setValue(e.target.value)} />
-			<Button type="submit" size="sm" disabled={Boolean(busy)}>Save</Button>
-			<Button type="button" size="sm" variant="secondary" onClick={close}>Cancel</Button>
-		</form>
-	);
-}
-
 function IndexStatus({ data: { posts, gsc }, busy, run }: Props) {
 	// Problems first, then not yet inspected.
 	const order = (post: TrackedPost) => (post.index ? (post.index.indexed ? 2 : 0) : 1);
@@ -265,7 +376,6 @@ function IndexStatus({ data: { posts, gsc }, busy, run }: Props) {
 function Guidelines({ data: { guidelines }, busy, run }: Props) {
 	return (
 		<Card title={`Learned content guidelines (${guidelines.length})`}>
-			<Note>Added by refresh audits and used in later drafts. Remove any that look wrong.</Note>
 			<DataTable
 				empty="None yet."
 				columns={["Guideline", "Action"]}
@@ -274,6 +384,7 @@ function Guidelines({ data: { guidelines }, busy, run }: Props) {
 					cells: [data.text, <ActionButton id="delete_guideline" value={id} busy={busy} run={run}>Remove</ActionButton>],
 				}))}
 			/>
+			<Note>Added by refresh audits and used in later drafts. Remove any that look wrong.</Note>
 		</Card>
 	);
 }

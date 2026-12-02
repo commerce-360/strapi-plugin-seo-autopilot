@@ -1,11 +1,12 @@
-/** Weekly email: KPI changes, next actions, new decays and new index problems. */
+/** Weekly email: KPI changes, top opportunities, new decays and new index problems. */
 import type { PluginContext } from "emdash";
 import { number, percent, position } from "../lib/format";
 import { requestJson, ServiceError } from "../lib/http";
 import { loadSettings } from "../lib/settings";
 import { now } from "../lib/store";
 import type { DailyTotal, Settings } from "../types";
-import { loadActionData, nextActions, type ActionData } from "./actions";
+import { RULES, topOpportunities } from "../lib/rules";
+import { findOpportunities, loadOpportunityData, type OpportunityData } from "./opportunities";
 import { DAILY_KEY } from "./sync";
 import { kpis, type Kpis } from "./kpis";
 
@@ -18,7 +19,7 @@ interface Sent {
 	unindexed: string[];
 }
 
-export function digestText(domain: string, totals: Kpis | null, data: ActionData, previous: Sent | null) {
+export function digestText(domain: string, totals: Kpis | null, data: OpportunityData, previous: Sent | null) {
 	const decays = data.pages.filter((p) => p.status === "Decaying");
 	const unindexed = data.posts.filter((p) => p.data.index && !p.data.index.indexed);
 	const newDecays = decays.filter((p) => !previous?.decays.includes(p.path));
@@ -37,7 +38,8 @@ export function digestText(domain: string, totals: Kpis | null, data: ActionData
 		);
 	} else lines.push("No Search Console data yet.", "");
 	const section = (title: string, items: string[]) => lines.push(title, ...(items.length ? items : ["None."]), "");
-	section("Next actions", nextActions(data, 5).map((a, i) => `${i + 1}. ${a.button}: ${a.subject} — ${a.detail}`));
+	const top = topOpportunities(findOpportunities(data), null, 5);
+	section("Top opportunities", top.map((o, i) => `${i + 1}. ${RULES[o.rule].title}: ${o.subject} — ${o.detail}${o.gain ? ` (+${number(o.gain)} clicks a month)` : ""}`));
 	section("New decaying pages", newDecays.slice(0, 10).map((p) => `- ${p.url} (${p.change}%)`));
 	section("New index problems", newUnindexed.slice(0, 10).map((p) => `- ${p.data.url}: ${p.data.index!.coverage}`));
 	return {
@@ -68,7 +70,7 @@ export async function runDigest(ctx: PluginContext, force = false): Promise<stri
 	const today = new Date();
 	const previous = await ctx.kv.get<Sent>(SENT_KEY);
 	if (!force && (s.digestDay !== today.getUTCDay() || previous?.date === now().slice(0, 10))) return "No digest due";
-	const [data, daily] = await Promise.all([loadActionData(ctx), ctx.kv.get<DailyTotal[]>(DAILY_KEY)]);
+	const [data, daily] = await Promise.all([loadOpportunityData(ctx, s), ctx.kv.get<DailyTotal[]>(DAILY_KEY)]);
 	const { text, sent } = digestText(s.targetDomain, kpis(daily ?? []), data, previous);
 	await deliver(ctx, s, `SEO digest: ${s.targetDomain || "your site"}`, text);
 	await ctx.kv.set(SENT_KEY, sent);

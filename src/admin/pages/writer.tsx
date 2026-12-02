@@ -1,12 +1,12 @@
 import { Badge, Button, Input, InputArea, Select } from "@cloudflare/kumo";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { DEFAULT_SECTIONS, estimateDraft, number } from "../../lib/format";
 import type { JobSummary, Views } from "../../views";
-import { contentHref, useView, type Run } from "../api";
-import { ActionButton, Card, DataTable, Note, Page, Stat, TextLink } from "../ui";
+import { clearPrefill, contentHref, peekPrefill, useView, type Run } from "../api";
+import { ActionButton, Card, DataTable, Note, Page, PageLink, Stat, TextLink } from "../ui";
 
-const FORMATS = { article: "Article", "how-to": "How-to guide", comparison: "Comparison", list: "List" };
-const LENGTHS = { "4": "Short (~1,000 words)", "6": "Medium (~1,500 words)", "8": "Long (~2,000 words)" };
+export const FORMATS = { article: "Article", "how-to": "How-to guide", comparison: "Comparison", list: "List" };
+export const LENGTHS = { "4": "Short (~1,000 words)", "6": "Medium (~1,500 words)", "8": "Long (~2,000 words)" };
 
 function progress(job: JobSummary): string {
 	if (job.error) return job.error;
@@ -33,7 +33,13 @@ export function Writer() {
 							note={data.budgetTokens ? `Cap ${number(data.budgetTokens)}` : "No cap"}
 						/>
 					</div>
+					{!data.hasProfile && (
+						<Note>
+							Drafts do not know your audience and products yet. <PageLink page="setup#analyze">Analyze your site</PageLink>
+						</Note>
+					)}
 					<ArticleForm busy={busy} run={run} />
+					<RefreshForm posts={data.posts} busy={busy} run={run} />
 					<Jobs jobs={data.jobs} busy={busy} run={run} />
 				</>
 			)}
@@ -42,20 +48,41 @@ export function Writer() {
 }
 
 function ArticleForm({ busy, run }: { busy: string; run: Run }) {
-	const [keyword, setKeyword] = useState("");
+	// Filled in when the page was opened from a suggestion.
+	const [prefill] = useState(() => {
+		const next = peekPrefill();
+		return next && !next.refresh ? next : null;
+	});
+	const [keyword, setKeyword] = useState(prefill?.keyword ?? "");
+	const [cluster, setCluster] = useState(prefill?.cluster?.slice(0, 12) ?? []);
+	useEffect(() => {
+		if (prefill) clearPrefill();
+	}, [prefill]);
 	const [format, setFormat] = useState("article");
 	const [sections, setSections] = useState(String(DEFAULT_SECTIONS));
 	const [notes, setNotes] = useState("");
 	const estimate = estimateDraft(Number(sections));
 	const submit = async (event: FormEvent) => {
 		event.preventDefault();
-		const result = await run("writer_start", { values: { keyword, format, sections, notes } });
-		if (result?.type === "success") setKeyword("");
+		const result = await run("writer_start", { values: { keyword, format, sections, notes, cluster: cluster.join("\n") } });
+		if (result?.type === "success") {
+			setKeyword("");
+			setCluster([]);
+		}
 	};
 	return (
 		<Card title="Write an article">
 			<form className="flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
 				<Input label="Target keyword" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+				{cluster.length > 0 && (
+					<div className="flex flex-wrap items-center gap-2">
+						<Note>
+							Also covering {cluster.length} related keyword(s): {cluster.slice(0, 15).join(", ")}
+							{cluster.length > 15 && "…"}
+						</Note>
+						<Button type="button" size="sm" variant="secondary" onClick={() => setCluster([])}>Remove</Button>
+					</div>
+				)}
 				<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
 					<Select label="Format" className="w-full" value={format} onValueChange={(v) => setFormat(String(v))} items={FORMATS} />
 					<Select label="Length" className="w-full" value={sections} onValueChange={(v) => setSections(String(v))} items={LENGTHS} />
@@ -67,11 +94,54 @@ function ArticleForm({ busy, run }: { busy: string; run: Run }) {
 					onChange={(e) => setNotes(e.target.value)}
 				/>
 				<Note>
-					Estimated cost: about ${estimate.usd.toFixed(3)} DataForSEO and {number(estimate.tokens)} LLM tokens. Keyword ideas are on Research.
+					Estimated cost: about ${estimate.usd.toFixed(3)} DataForSEO and {number(estimate.tokens)} LLM tokens. Keyword ideas are on <PageLink page="keywords#research">Keywords</PageLink>.
 				</Note>
 				<div>
 					<Button type="submit" variant="primary" loading={busy === "writer_start:"} disabled={Boolean(busy)}>
 						Write draft
+					</Button>
+				</div>
+			</form>
+		</Card>
+	);
+}
+
+function RefreshForm({ posts, busy, run }: { posts: Views["writer"]["posts"]; busy: string; run: Run }) {
+	const [prefill] = useState(() => {
+		const next = peekPrefill();
+		return next?.refresh ? next : null;
+	});
+	const [post, setPost] = useState(prefill?.refresh ?? "");
+	const [keyword, setKeyword] = useState(prefill?.keyword ?? "");
+	useEffect(() => {
+		if (prefill) clearPrefill();
+	}, [prefill]);
+	if (!posts.length) return null;
+	const choose = (id: string) => {
+		setPost(id);
+		setKeyword(posts.find((p) => p.id === id)?.keyword ?? "");
+	};
+	const submit = (event: FormEvent) => {
+		event.preventDefault();
+		void run("audit", { value: post, values: { keyword } });
+	};
+	return (
+		<Card title="Refresh a post">
+			<form className="flex flex-col gap-4" onSubmit={submit}>
+				<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+					<Select
+						label="Post"
+						className="w-full"
+						value={post}
+						onValueChange={(v) => choose(String(v))}
+						items={{ "": "Choose a post", ...Object.fromEntries(posts.map((p) => [p.id, p.title])) }}
+					/>
+					<Input label="Keyword to rank for" value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+				</div>
+				<Note>Compares the post with the current search results and proposes changes. Open the post to review them.</Note>
+				<div>
+					<Button type="submit" variant="primary" loading={busy === `audit:${post}`} disabled={Boolean(busy) || !post || !keyword.trim()}>
+						Queue refresh audit (billed)
 					</Button>
 				</div>
 			</form>

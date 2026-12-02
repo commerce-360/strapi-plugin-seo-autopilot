@@ -60,6 +60,14 @@ export const HELP = {
 	),
 	brandTerms: <Help see="how brand terms are used">Your brand and product names. Used to measure how often AI answers mention you.</Help>,
 
+	backlinks: (
+		<Help see="what backlinks add and cost">
+			Referring domains, backlinks, anchors and broken backlinks, refreshed monthly. Billed per call. Through Treg it is
+			paid from your prepaid balance; with a DataForSEO account the Backlinks API needs its own subscription. A part your
+			connection does not offer is hidden.
+		</Help>
+	),
+	keywordLimit: <Help see="how keyword refreshes are billed">DataForSEO bills ranked keywords per row. They are refreshed monthly.</Help>,
 	dataforseoVia: (
 		<Help see="connection options">
 			DataForSEO supplies keywords, rankings, competitors, crawls and AI visibility. Use your own account, or Treg, which

@@ -1,5 +1,5 @@
 import type { PluginContext, StorageCollection } from "emdash";
-import type { Guideline, Issue, Job, PageSnapshot, Proposal, QuerySnapshot, Research, Spend, TrackedPost } from "../types";
+import type { Guideline, Issue, Job, KeywordRecord, PageSnapshot, Proposal, QuerySnapshot, Research, Spend, TrackedPost } from "../types";
 
 function collection<T>(ctx: PluginContext, name: string): StorageCollection<T> {
 	return (ctx.storage as unknown as Record<string, StorageCollection<T>>)[name]!;
@@ -15,6 +15,7 @@ export const store = (ctx: PluginContext) => ({
 	queries: collection<QuerySnapshot>(ctx, "queries"),
 	issues: collection<Issue>(ctx, "issues"),
 	spend: collection<Spend>(ctx, "spend"),
+	keywords: collection<KeywordRecord>(ctx, "keywords"),
 });
 
 export const now = () => new Date().toISOString();
@@ -54,3 +55,13 @@ export function hashId(text: string): string {
 }
 
 export const newId = () => `${Date.now().toString(36)}-${crypto.randomUUID().slice(0, 8)}`;
+
+/** Change one KV value without losing a concurrent write. `change` may run more than once. */
+export async function updateKv<T>(ctx: PluginContext, key: string, initial: T, change: (value: T) => T): Promise<T> {
+	for (let attempt = 0; attempt < 5; attempt++) {
+		const current = await ctx.kv.getVersioned<T>(key);
+		const next = change(current ? current.value : initial);
+		if ((await ctx.kv.compareAndSet(key, current?.revision ?? null, next)).applied) return next;
+	}
+	throw new Error("Could not save, the data kept changing. Try again.");
+}

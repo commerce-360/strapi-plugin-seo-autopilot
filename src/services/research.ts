@@ -10,6 +10,7 @@ import { UNTRUSTED_NOTE } from "./ai-writer";
 import { contentGap, keywordSuggestions, llmMentions, relatedKeywords, serp } from "./dataforseo";
 import { listCompetitors } from "./insights";
 import { array, complete, object, string } from "./llm";
+import { getProfile, profileText } from "./profile";
 
 export const VISIBILITY_KEY = "research:visibility";
 const MAX_KEYWORDS = 50;
@@ -42,7 +43,7 @@ async function clusterKeywords(ctx: PluginContext, s: Settings, keywords: Keywor
 	if (!s.llmApiKey || keywords.length < 3) return wordClusters(keywords);
 	try {
 		const result = await complete<{ clusters: { name: string; intent: string; keywords: number[] }[] }>(ctx, s, {
-			system: `You are an SEO strategist. ${UNTRUSTED_NOTE}`,
+			system: `You are an SEO strategist. ${UNTRUSTED_NOTE}\n${profileText(await getProfile(ctx))}`,
 			maxTokens: 3000,
 			schema: object({ clusters: array(object({ name: string, intent: string, keywords: array({ type: "integer" }) })) }),
 			user: `Group these search keywords into topics that one page each could answer. Every number belongs to exactly one group.

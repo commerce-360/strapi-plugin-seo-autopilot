@@ -23,6 +23,7 @@ export const object = (properties: Record<string, unknown>) => ({
 });
 export const array = (items: unknown) => ({ type: "array", items });
 export const string = { type: "string" };
+export const integer = { type: "integer" };
 
 const TIMEOUT = { timeoutMs: 25_000 };
 

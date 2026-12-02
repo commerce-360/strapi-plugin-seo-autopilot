@@ -1,8 +1,8 @@
 /** Metadata shared by the build-time descriptor and the runtime plugin. */
 export const ID = "emdash-plugin-seo-autopilot";
 export const NAME = "SEO Autopilot";
-export const DESCRIPTION = "Search Console performance, site health, keyword research and AI drafting.";
-export const VERSION = "0.3.0";
+export const DESCRIPTION = "SEO and AI answer visibility: keywords, competitors, opportunities, site audit and AI drafting.";
+export const VERSION = "0.4.0";
 
 export const CAPABILITIES = [
 	"content:read",
@@ -25,6 +25,7 @@ export const STORAGE = {
 	queries: { indexes: ["clicks", "impressions"] },
 	issues: { indexes: ["level", "firstSeen"] },
 	spend: { indexes: ["month"] },
+	keywords: { indexes: ["volume", "updatedAt"] },
 };
 
 /**
@@ -80,6 +81,16 @@ export const SETTINGS_SCHEMA = {
 	mailflareFrom: { type: "string", label: "Digest sender address" },
 	mailflareMailboxId: { type: "string", label: "Mailflare mailbox ID" },
 	brandTerms: { type: "string", label: "Brand and product terms" },
+	backlinks: {
+		type: "select",
+		label: "Backlinks",
+		options: [
+			{ value: "off", label: "Off" },
+			{ value: "on", label: "On" },
+		],
+		default: "off",
+	},
+	keywordLimit: { type: "number", label: "Ranked keywords per refresh", default: 1000 },
 } as const;
 
 /** Editor draft access needs an explicit collection list. Edit it to match your site. */

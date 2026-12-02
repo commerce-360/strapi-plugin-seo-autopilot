@@ -268,7 +268,7 @@ export async function editorPanel(
 			const [s, nodes] = await Promise.all([loadSettings(ctx), ctx.kv.get<LinkNode[]>(LINKS_KEY)]);
 			const linked = new Set(bodyLinks(draft.fields[body.slug]).map((href) => internalPath(href, s.targetDomain)));
 			const pages = (nodes ?? []).filter((n) => n.path !== path && !linked.has(n.path));
-			if (!pages.length) return toast("info", "Run the on-page check on Site health first, so there are pages to link to");
+			if (!pages.length) return toast("info", "Run the on-page check on the Audit page first, so there are pages to link to");
 			const links = await suggestLinks(ctx, s, { body: state.body, pages });
 			await keep({ ...state.suggestions, links });
 			return toast(links.length ? "success" : "info", links.length ? "Link suggestions ready" : "No good link found");

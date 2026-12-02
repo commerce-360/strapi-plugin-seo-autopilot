@@ -31,8 +31,9 @@ export function delta(history: RankPoint[], days: number, today = Date.now()): n
 
 export function applySerp(post: TrackedPost, results: Serp, s: Settings, at = now()): TrackedPost {
 	const ours = results.organic.filter((r) => r.domain === s.targetDomain);
-	// Prefer this post's own URL. Another page of the site ranking does not count.
-	const match = ours.find((r) => pagePath(r.url) === pagePath(post.url));
+	// Prefer this post's own URL. Another page of the site ranking does not count. A keyword
+	// tracked without a post counts our best result.
+	const match = post.url ? ours.find((r) => pagePath(r.url) === pagePath(post.url)) : ours[0];
 	const date = at.slice(0, 10);
 	const history = [...post.history.filter((p) => p.date !== date), { date, position: match?.rank ?? null }].slice(-60);
 	const cited = results.aiOverview?.domains.some((d) => d === s.targetDomain || d.endsWith(`.${s.targetDomain}`));

@@ -33,8 +33,8 @@ export async function saveCompetitor(ctx: PluginContext, input: string): Promise
 	}
 	const [history, common, gap] = await Promise.all([
 		rankHistory(ctx, s, domain),
-		commonKeywords(ctx, s, domain),
-		contentGap(ctx, s, domain, 15),
+		commonKeywords(ctx, s, domain, 30),
+		contentGap(ctx, s, domain, 50),
 	]);
 	const competitor: Competitor = {
 		domain,

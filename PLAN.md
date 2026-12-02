@@ -1,157 +1,184 @@
-# SEO Autopilot: next version plan
+# SEO Autopilot: 0.4 plan
 
-Goal: make Google Search Console (GSC) the main data source for our own site, use DataForSEO for what only it can see (competitors, SERPs, crawls, AI visibility), and cut billed calls.
+Goal: measure how the site performs in search and in AI answers (keywords, intents, competitors, citations), and suggest the actions that raise those numbers. Every number and suggestion is backed by data wherever possible.
 
-Six admin pages (one fewer than now) plus the editor panel. Each feature is tagged with its data source and cost:
+The 0.3 plan (Search Console as the main source, Performance, Site health, Writer, Settings) is done; see git history for it.
 
-- **free**: local content, GSC, GA4, PageSpeed, CrUX
-- **cheap**: DataForSEO standard queue, OnPage
-- **billed**: DataForSEO live calls, LLM
+## Principles
+
+- **Learn first.** The plugin learns the site before it suggests anything. Research, competitor suggestions, AI visibility prompts and writer briefs all use what it learned.
+- **Backed data.** Each number shows its source:
+  - **GSC**: real data from Search Console (or GA4)
+  - **DFS**: DataForSEO estimate
+  - **AI**: inferred by the model
+  When GSC and DFS both have a value, GSC wins and DFS fills the gaps (keywords Search Console does not report, competitors).
+- **Every suggestion is a filter over stored data**, with the rule shown, never a free-form model opinion.
+- **Cost tags** as before: **free** (local content, Google APIs), **cheap** (DataForSEO Standard queue, OnPage), **billed** (DataForSEO live calls, LLM).
+
+## Setup
+
+A separate page titled **Analyze your site**, without the top bar: steps as a menu on the left, the chosen step on the right, an exit arrow beside the title and Back and Continue at the bottom. Overview opens it until it is finished or exited once; **Run setup again** at the bottom of Overview reopens it.
+
+1. Connect DataForSEO (or Treg) and an AI provider.
+2. Connect Search Console (and GA4). Optional.
+3. Run the analysis (builds the site profile, scores competitors and suggested keywords 0 to 100).
+4. Review the results.
+5. Pick competitors. Optional.
+6. Pick keywords to track. Optional.
+
+A completed step opens the next one. Competitors and keywords allow several picks, so they wait for **Continue**. Earlier steps stay open to view; later ones are locked until reached.
+
+## Site profile (analyze your site)
+
+No crawl. The content is already in the database.
+
+- **Inputs** (free): published entries from the tracked collections (title, description, headings, body excerpt), GSC top pages and queries, GA4 landing pages if configured.
+- **Output** (AI, billed once per run): summary, audience, products or services, topic pillars, brand terms, seed keywords, candidate competitors.
+- Stored as one record, editable on Overview. Saving it fills **Brand and product terms** in Settings when that field is empty.
+- Re-run on demand, and suggested again when 10 or more entries were published since the last run.
+- Used as context by keyword clustering, competitor suggestions, AI visibility prompts and the writer brief (audience, tone, products).
 
 ## Pages
 
-| Page | Replaces | Purpose |
-| --- | --- | --- |
-| Overview | Overview | What changed, what to do next |
-| Performance | Ranks | How our pages do in search (real data) |
-| Research | Competitors + Writer's research form | What to write next |
-| Writer | Writer | Draft jobs |
-| Site health | Audit | What is broken on the site |
-| Settings | Settings | Credentials, budgets, digest |
-| Editor panel | Editor panel | Fix one post in place |
+| Page | Purpose |
+| --- | --- |
+| Overview | Scorecards and the top opportunities |
+| Opportunities | Every suggestion, grouped, with one action per row |
+| Keywords | Organic keywords, top pages, site structure, tracked keywords, keyword lists, research |
+| Competitors | Organic competitors, content gap, link intersect (when backlinks are on) |
+| AI visibility | Citations in AI answers, and who is cited instead |
+| Backlinks | Only when the backlinks toggle is on |
+| Audit | On-page, crawl, speed, internal links (today's Site health) |
+| Writer | Draft and refresh jobs (unchanged) |
+| Performance | GSC and GA4 analytics (takes the numbers now on Overview) |
+| Settings | Credentials, budgets, digest, backlinks toggle |
+
+The editor panel stays as it is.
 
 ---
 
 ### 1. Overview
 
-- **KPIs**: GSC clicks, impressions, CTR and average position over the last 28 days, compared with the 28 days before (free). The DataForSEO traffic estimate is still shown when GSC is not connected.
-- **Next actions**: one ranked list merged from every page, with one button per row:
-  - Striking distance: position 5–20 with many impressions → "Refresh audit".
-  - Low CTR: CTR below the expected value for the position → "Rewrite title".
-  - Decay: clicks down 30% or more → "Refresh audit".
-  - Cannibalization: one query split across two or more of our pages → "Review".
-  - Not indexed: from URL Inspection → "Inspect".
-  - Site health errors → "Open".
-  - Competitor gaps → "Write".
-- **Charts**: GSC daily clicks and impressions over 16 months; ranking distribution.
-- **AI visibility summary**: share of tracked keywords where we are cited in a Google AI Overview.
+SEO and AEO at a glance. One card per area, each linking to its page. Page views, live users and the GSC trend charts move to Performance.
 
-### 2. Performance (replaces Ranks)
+- **Site profile**: AI summary of the business, with **Edit** and **Analyze again**.
+- **Audit**: score per level, error and warning counts, **Fix**.
+- **Keywords**: organic keywords (GSC, else DFS), estimated traffic, keywords by position band (1–3, 4–10, 11–20, 21–50, 51+) as a stacked chart over time, top movers up and down.
+- **Intents**: keyword count and clicks per intent (informational, navigational, commercial, transactional).
+- **AI visibility**: share of tracked keywords cited in Google AI Overviews, mentions in ChatGPT, the top domains cited instead of us.
+- **Competitors**: our estimated traffic against up to 3 competitors (chart exists), common keywords, gap count.
+- **Backlinks** (when on): referring domains, backlinks, new and lost this month.
+- **Top opportunities**: tabs Quick wins / Competitor gaps / Site issues, 5 rows each, each with its action, and a link to Opportunities.
 
-- **Pages table** (free, GSC): page, clicks, impressions, CTR, position, 28-day change, status (Rising / Stable / Decaying, from clicks instead of SERP position), top query.
-  - Expanding a row lists every query for that page. Secondary keywords come from here.
-- **Queries table** (free, GSC): query, best page, position, CTR, and a cannibalization flag.
-- **Conversions** (free, GA4 Data API, optional): organic sessions, engagement rate and key events per landing page. Used to rank refresh work by value.
-- **Tracked keywords** (cheap, opt-in per keyword): exact daily SERP position through the DataForSEO **Standard queue** instead of Live.
-  - Per keyword: position, 7d/30d change, AI Overview present, AI Overview cites us.
-  - Default tracked keyword per post = its top GSC query, no longer the slug.
-- **Index status** (free, GSC URL Inspection API, 2,000 per day): indexed or not, Google-selected canonical, last crawl. Runs on publish and weekly for every post.
-- **Learned guidelines**: moved here unchanged.
+### 2. Opportunities
 
-### 3. Research (merges Competitors and the Writer's research form)
+One list per rule, grouped. Each group shows a count, the rule, its data source and the action. Rows replace today's Next actions.
 
-- **Keyword research** (billed): seed keyword or URL → DataForSEO Labs suggestions plus `related_keywords`.
-  - LLM clustering replaces the shared-word grouping.
-  - Each cluster shows total volume, difficulty, intent and whether we already rank (GSC).
-- **Competitors** (billed, cached): as today (up to 3 domains: traffic chart, common keywords, keyword gap).
-  - New: "Suggest competitors" from DataForSEO Labs `competitors_domain`.
-- **AI visibility** (billed, optional): DataForSEO LLM Mentions for brand and product terms in ChatGPT, Perplexity and Google AI Mode, with competitors side by side.
-- **Topic map**: clusters grouped by status: covered (we have a page), gap (no page), weak (page ranks below 20). "Write" on a gap queues a Writer job.
+**Content**
 
-### 4. Writer
+| Rule | Data | Action |
+| --- | --- | --- |
+| Low-hanging fruit: we rank 4–15; sorted by volume divided by difficulty | GSC queries, DFS `ranked_keywords` | Refresh / Write |
+| Easy wins: high volume, low difficulty, matches a topic pillar, no page of ours ranks | DFS Labs keyword ideas, site profile | Write |
+| AI Overview and featured snippet: we rank 2–8, the result shows an AI Overview or snippet that does not cite us | DFS `ranked_keywords` SERP features, tracked SERPs | Refresh |
+| Content gap: competitors rank, we do not | DFS `domain_intersection` (exists) | Write |
+| Declining traffic: clicks down over 6 months | GSC daily totals per page | Refresh |
+| Stale pages: not updated in a long time and few clicks | entry `updatedAt`, GSC | Refresh |
+| Cannibalization: one query split across two or more pages | GSC (exists) | Review |
+| Low CTR for the position | GSC (exists) | Rewrite title |
 
-- As today: keyword, format, length, instructions, job progress, open draft.
-- **Internal links** (free + LLM): the brief step gets our published titles and URLs and adds 3–5 internal links to the draft. It also suggests older posts that should link to the new one; those are shown on the job, never applied automatically.
-- **Sources**: sections can cite pages from the SERP step. The model must not invent facts, and every claim that needs a source is marked for the editor.
-- **Cost estimate** per job before queueing (SERP + pages + LLM tokens).
-- Default model for section writing: Sonnet 5.5. Opus stays an option.
+**Links**
 
-### 5. Site health (replaces Audit)
+| Rule | Data | Action |
+| --- | --- | --- |
+| Internal link opportunities: a page mentions another page's top query but does not link to it | local content, GSC (free) | Open both |
+| Generic anchors ("click here", "read more") on internal links | local content (free) | Edit |
+| Link intersect: domains linking to 2 or more competitors, not to us | backlinks (toggle) | Open |
+| Broken backlinks: external links to our URLs that return 404 | backlinks (toggle), crawl | Add redirect |
 
-Three levels, each with its own score and "Run" button:
+**Technical**
 
-- **On-page** (free, local content), adds to the current 7 checks:
-  - keyword in title, H1 and first paragraph
-  - image alt text missing
-  - internal links in and out, orphan pages (no internal link points to them)
-  - slug too long
-  - noindex set on a published entry
-  - published entry missing from the sitemap
-- **Crawl** (cheap, DataForSEO OnPage, monthly or on demand), task-based so it fits the step-job model:
-  - broken links (internal and external)
-  - redirect chains
-  - canonical errors
-  - duplicate content
-  - missing structured data
-  - hreflang problems
-- **Speed** (free, PageSpeed Insights + CrUX API, weekly, top 20 pages by clicks): LCP, INP and CLS field data, with lab score as fallback.
+| Rule | Data | Action |
+| --- | --- | --- |
+| Critical issues | Audit (exists) | Fix |
+| Not indexed | URL Inspection (exists) | Inspect |
 
-Every issue row links to the entry editor or the URL.
+Every Write or Refresh action opens the Writer with the keyword, cluster and site profile filled in.
 
-### 6. Settings
+### 3. Keywords
 
-- **Site**: target domain, location, language, draft collection, tracked collections.
-- **DataForSEO**: login, password.
-- **AI writer**: provider, model, key.
-- **Google**: one service account JSON shared by GSC and GA4, plus:
-  - GSC property
-  - GA4 property ID
-  - PageSpeed API key
-  - a setup check that calls each API and reports which permission is missing
-- **Budget**: monthly cap for DataForSEO spend and LLM tokens. Jobs pause when it is reached; the current spend is shown. DataForSEO returns `cost` on every response, so this can be exact.
-- **Digest**: weekly email (recipient, day). Contents: KPI changes, top 5 next actions, new decays, new index problems.
+Tabs:
 
-### Editor panel
+- **Organic keywords**: table of every keyword we rank for. Columns: keyword, intent, volume, difficulty, CPC, SERP features, position, change, clicks (GSC) or estimated traffic (DFS), URL, branded. Filters: position band, intent, volume, difficulty, branded, SERP feature, URL. Chart above the table: keywords per position band over time.
+- **Top pages**: per URL, clicks or estimated traffic, keyword count, top keyword, change.
+- **Site structure**: the same totals grouped by path folder (`/blog/`, `/docs/`) (GSC, free).
+- **Tracked keywords**: today's rank tracking, moved here from Performance.
+- **Keyword lists**: save keywords from any table into named lists; a list can be tracked or sent to the Writer.
+- **Research**: today's keyword research and topic map; seeds default to the site profile's pillars.
 
-Keeps today's competitor diff and "Add section", and adds:
+Intent comes from DFS Labs search intent and is cached per keyword. Branded uses the brand terms.
 
-- **Performance strip**: this post's GSC clicks, CTR, position and top queries (free).
-- **Rewrite title / description**: when CTR is low, propose 3 options from the top queries (LLM). "Apply" patches the draft as today.
-- **Internal links**: suggest 3–5 links to our other posts, shown with anchor text and target; inserted on click.
-- **Content score**: coverage of the subtopics and terms found in the top results already fetched by the diff (no extra DataForSEO call).
+### 4. Competitors
 
-## Background jobs
+- **Organic competitors**: suggested from DFS `competitors_domain` and the site profile, with shared keywords and traffic share. Add up to 3 (as today).
+- **Content gap**: today's keyword gap, with intent and difficulty filters.
+- **Common keywords**: who ranks higher, by how much.
+- **Link intersect**: when backlinks are on.
 
-| Job | Schedule | Source | Cost |
-| --- | --- | --- | --- |
-| GSC sync: page × query for the last 28 and previous 28 days, plus daily totals | daily | GSC | free |
-| GA4 sync: organic landing pages | daily | GA4 | free |
-| Rank check for opt-in keywords: post task, collect when ready | daily | DataForSEO Standard queue | cheap |
-| URL Inspection: new posts first, then oldest checked | daily, 50 per run | GSC | free |
-| On-page audit | daily | local | free |
-| Crawl | monthly | DataForSEO OnPage | cheap |
-| Speed | weekly | PageSpeed / CrUX | free |
-| Digest | weekly | Mailflare send API or the site's mailer | free |
-| Writer / refresh jobs | every minute, one step | DataForSEO, LLM | billed |
+### 5. AI visibility
 
-GSC rows are stored as one snapshot per page (top 50 queries each) and one daily totals series, not one row per day per query. That keeps storage bounded.
+- **Prompts**: questions buyers ask, generated from the site profile and editable. For each, whether we are cited in Google AI Overviews and ChatGPT, and which domains are cited instead (DFS LLM Mentions, billed).
+- **Cited domains**: domains AI answers cite for our topics, ranked; ours highlighted.
+- **Mentions**: today's brand and competitor mention counts.
+- Each uncited prompt can become an opportunity (Write, or Refresh the closest page).
 
-## Plugin changes
+### 6. Backlinks (optional)
 
-- **Allowed hosts**:
-  - `searchconsole.googleapis.com` (URL Inspection)
-  - `analyticsdata.googleapis.com` (GA4)
-  - `pagespeedonline.googleapis.com`
-  - `chromeuxreport.googleapis.com`
-  - the digest sender
-- **Service account scopes**: `webmasters.readonly` plus `analytics.readonly`.
-- **New storage collections**:
-  - `pages`: GSC and GA4 snapshot per URL
-  - `queries`
-  - `issues`: site health
-  - `spend`: budget ledger
-- **Rank checks** move from `/serp/google/organic/live/advanced` to `task_post` + `tasks_ready` + `task_get`.
-- **Not planned**:
-  - Google Indexing API: limited to job postings and livestreams.
-  - IndexNow: needs a key file at the site root, so it is site work, not plugin work.
-  - Backlinks: the DataForSEO Backlinks API has a monthly minimum; revisit later.
+Off by default. A toggle in Settings turns it on; the page and the backlink cards and rules appear only when it is on.
+
+- Referring domains, backlinks, new and lost per month, anchors, broken backlinks.
+- Refreshed monthly and on demand; cached so pages read storage only.
+- **Direct DataForSEO**: the Backlinks API needs its own subscription with a monthly minimum. Settings says so next to the toggle.
+- **Treg**: pay per call from the prepaid balance, no minimum. Its catalog lists DataForSEO Backlinks (referring domains); confirm which endpoints are available with `GET /catalog/search?q=backlinks` before building each view, and hide the views it does not support.
+- **Override past decision**: 0.3 left backlinks out (README, "Not included"). This adds them behind a toggle; the README changes with it.
+
+### 7. Audit
+
+Today's Site health, renamed, plus:
+
+- **Internal links**: most linked pages, orphan pages, generic anchors (local content, free).
+- Every issue links to the entry editor or the URL (as today).
+
+### 8. Performance
+
+Takes from Overview: GA4 page views and live users, GSC clicks, impressions, CTR and position with the date range and charts. Tracked keywords move to Keywords. Everything else unchanged.
+
+## Ranking history
+
+- **Backfill**: DFS `historical_rank_overview` (already called) returns monthly keyword counts per position band; store them for the chart.
+- **GSC**: a monthly snapshot of our queries per position band, written by the daily sync on the first day of each month.
+- Stored as one KV record (one row per month and source).
+
+## Storage changes
+
+- `keywords` (new collection): ranked keywords cache (DFS `ranked_keywords` plus metrics for GSC queries), with intent, difficulty, SERP features and URL; indexed by `volume`, `updatedAt`. Merging with GSC happens on read.
+- KV records, one each: site profile, position history, keyword lists, buyer questions and their results, backlinks (only when on).
+- Keywords tracked without a post are `tracked` records with id `kw:<hash>` and no URL.
+
+## Cost notes
+
+- `ranked_keywords` and Labs keyword ideas are billed per row: refresh monthly, cap rows (default 1,000), and count against the DataForSEO budget.
+- The site profile is one LLM call over trimmed inputs.
+- AI visibility prompts are billed per prompt: default 20, refreshed monthly.
+- Backlinks are billed per call; refreshed monthly only.
 
 ## Phases
 
-1. **GSC core**: GSC sync, Performance page, Overview from GSC, tracked keyword from top query, Standard queue rank checks, budget ledger.
-2. **Site health**: on-page checks, internal link map and orphans, URL Inspection, Speed.
-3. **Writer and editor**: internal links in drafts and the panel, title rewrite from CTR, content score, sources.
-4. **Research and AI**: merged Research page, LLM clustering, topic map, AI Overview tracking, LLM Mentions.
-5. **Reporting**: GA4 conversions, weekly digest, OnPage crawl.
+1. **Analyze**: site profile, Setup page, new Overview, move analytics to Performance.
+2. **Keywords**: `ranked_keywords` cache, Organic keywords table and filters, intents, top pages, site structure, ranking history.
+3. **Opportunities**: the rule engine and page, replacing Next actions; internal link and anchor rules.
+4. **Competitors and AI visibility**: competitor tabs, prompts, cited domains.
+5. **Backlinks**: toggle, Treg endpoint check, page, link rules.
+6. **Lists**: keyword lists, tracking and Writer from a list.
 
-Pricing above is relative. Check DataForSEO's current price list before setting budget defaults.
+Check DataForSEO's current price list before setting row caps and budget defaults.

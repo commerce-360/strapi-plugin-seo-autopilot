@@ -1,247 +1,262 @@
-import { Badge, Select } from "@cloudflare/kumo";
-import { useState } from "react";
-import { compact, number, percent, position } from "../../lib/format";
-import type { ActionKind, NextAction } from "../../services/actions";
-import { kpis as totals } from "../../services/kpis";
-import type { Views } from "../../views";
-import { contentHref, pageHref, useLiveUsers, useView, type Run } from "../api";
-import { Boxes, type Box } from "../boxes";
-import { TrafficChart, TrendChart, type Metric } from "../charts";
-import { ActionButton, BarButton, Card, Count, DataTable, Hint, Note, Page, Stat, TextLink } from "../ui";
+import { Badge, Button, Meter, Tabs } from "@cloudflare/kumo";
+import { useEffect, useState, type ReactNode } from "react";
+import { number, position } from "../../lib/format";
+import type { KeywordRow } from "../../lib/keywords";
+import { RULES, TABS, topOpportunities, type Tab } from "../../lib/rules";
+import type { Rate, Views } from "../../views";
+import { goTo, useView, type Run } from "../api";
+import { BandsChart, TrafficChart } from "../charts";
+import { Profile } from "../profile";
+import { ActionButton, Actions, Card, Count, DataTable, Note, Page, PageLink, Source } from "../ui";
 
-const KINDS: Record<ActionKind, string> = {
-	error: "Site error",
-	not_indexed: "Not indexed",
-	decay: "Decay",
-	low_ctr: "Low CTR",
-	striking: "Striking distance",
-	cannibalization: "Cannibalization",
-	gap: "Competitor gap",
-};
-
-/** A gain is green with a plus, a loss red with a minus. */
-function Delta({ diff, digits = 0, unit = "" }: { diff: number; digits?: number; unit?: string }) {
-	// Judged after rounding, so a change shown as zero stays neutral.
-	const shown = Number(diff.toFixed(digits));
-	const color = shown === 0 ? "" : shown > 0 ? "text-kumo-success" : "text-kumo-danger";
-	const text = (value: string) => `${shown > 0 ? "+" : ""}${value}${unit}`;
-	const exact = text(digits ? shown.toFixed(digits) : number(shown));
-	const short = digits ? exact : text(compact(shown));
-	return <span className={`font-medium ${color}`}>{short === exact ? exact : <Hint text={exact}>{short}</Hint>}</span>;
+interface Props {
+	data: Views["overview"];
+	busy: string;
+	run: Run;
 }
-
-const RANGES: Record<string, string> = { "7": "7 days", "28": "28 days", "90": "3 months", "180": "6 months" };
-const RANGE_KEY = "seo-autopilot:range";
-
-/** The number of days the boxes cover, remembered in this browser. */
-function useRange() {
-	const [days, setDays] = useState(() => {
-		try {
-			const saved = localStorage.getItem(RANGE_KEY) ?? "";
-			return Object.hasOwn(RANGES, saved) ? Number(saved) : 28;
-		} catch {
-			return 28;
-		}
-	});
-	const choose = (value: string) => {
-		setDays(Number(value));
-		try {
-			localStorage.setItem(RANGE_KEY, value);
-		} catch {
-			// Storage can be blocked; the choice then lasts until the page is left.
-		}
-	};
-	return [days, choose] as const;
-}
-
-/** A box's change in percent, with the earlier total under it. Neither without that total. */
-const compared = (current: number, previous: number) =>
-	previous
-		? {
-				change: <Delta diff={((current - previous) / previous) * 100} unit="%" />,
-				note: (
-					<>
-						Previous: <Count value={previous} />
-					</>
-				),
-			}
-		: {};
 
 export function Overview() {
 	const { data, error, busy, run } = useView("overview");
-	const [days, setDays] = useRange();
-	// Without Search Console the button refreshes the billed estimate instead.
-	const source = data?.gsc ? "sync_now" : "overview_refresh";
-	const sync = async () => {
-		await run(source);
-		if (data?.ga4) await run("ga4_now");
-	};
+	// First use starts in the setup guide.
+	const setUp = data?.setupFinished === false;
+	useEffect(() => {
+		if (setUp) goTo("setup");
+	}, [setUp]);
 	return (
-		<Page
-			actions={
-				data && (
+		<Page data={setUp ? undefined : data} error={error}>
+			{(data) => {
+				const props = { data, busy, run };
+				return (
 					<>
-						<Select
-							aria-label="Date range"
-							value={String(days)}
-							onValueChange={(value) => setDays(String(value))}
-							items={RANGES}
-						/>
-						<BarButton
-							title={data.gsc ? "Sync Search Console" : "Refresh estimate (billed)"}
-							loading={busy === `${source}:` || busy === "ga4_now:"}
-							disabled={Boolean(busy)}
-							onClick={() => void sync()}
-						>
-							{data.gsc ? "Sync" : "Refresh"}
-						</BarButton>
+						<Profile profile={data.profile} newPosts={data.newPosts} busy={busy} run={run} />
+						<div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+							<Audit {...props} />
+							<Keywords {...props} />
+							<Intents {...props} />
+							<Visibility {...props} />
+							<Competitors {...props} />
+							{data.backlinks !== undefined && <BacklinkCard {...props} />}
+						</div>
+						<Positions {...props} />
+						<Opportunities {...props} />
+						<div>
+							<Button variant="secondary" onClick={() => goTo("setup")}>Run setup again</Button>
+						</div>
 					</>
-				)
-			}
-			data={data}
-			error={error}
-		>
-			{(data) => <Content data={data} days={days} busy={busy} run={run} />}
+				);
+			}}
 		</Page>
 	);
 }
 
-function LiveUsers({ users, error }: ReturnType<typeof useLiveUsers>) {
+/** One scorecard: a title with its source, the figures, and a link to the full page. */
+function Score({ title, source, page, link, children }: { title: string; source?: string; page: string; link: string; children: ReactNode }) {
 	return (
-		<Hint text={error || "Users active in the last 30 minutes"}>
-			<span className={`text-sm ${error ? "text-kumo-danger" : "text-kumo-subtle"}`}>
-				<span className={error ? undefined : "text-kumo-success"}>●</span>{" "}
-				<span className="text-base font-semibold text-kumo-default">{users === null ? "—" : number(users)}</span>
-				<span className="hidden sm:inline"> live</span>
-			</span>
-		</Hint>
+		<Card>
+			<div className="flex items-center justify-between gap-2">
+				<h2 className="text-base font-medium text-kumo-default">{title}</h2>
+				{source && <Source>{source}</Source>}
+			</div>
+			<div className="flex flex-1 flex-col gap-3">{children}</div>
+			<div>
+				<PageLink page={page}>{link}</PageLink>
+			</div>
+		</Card>
 	);
 }
 
-/** The number boxes in their default order. A box without a source of data is left out. */
-function numberBoxes(data: Views["overview"], days: number, live: ReturnType<typeof useLiveUsers>): Box[] {
-	const { views, health, ai, domain } = data;
-	const kpis = totals(data.daily, days);
-	const latest = domain?.history.at(-1);
-	const boxes: Box[] = [];
-	const add = (id: string, node: Box["node"]) => boxes.push({ id, node });
-	if (data.ga4) {
-		// Page views add up over days, so any range is summed here.
-		const end = Date.parse(`${views?.at(-1)?.date}T00:00:00Z`);
-		/** Views from `from` to `to` days before the newest day, both included. */
-		const sum = (from: number, to: number) =>
-			(views ?? []).reduce((total, row) => {
-				const ago = Math.round((end - Date.parse(`${row.date}T00:00:00Z`)) / 86_400_000);
-				return ago <= from && ago >= to ? total + row.views : total;
-			}, 0);
-		const current = sum(days - 1, 0);
-		boxes.push({
-			id: "views",
-			wide: true,
-			node: (
-				<Stat
-					label="Page views"
-					value={views ? <Count value={current} /> : "—"}
-					{...(views ? compared(current, sum(2 * days - 1, days)) : { note: "Click Sync to load" })}
-					side={<LiveUsers {...live} />}
-					chart={views && <TrendChart daily={views} metric="views" days={days} />}
-				/>
-			),
-		});
-	}
-	if (kpis) {
-		const { current, previous } = kpis;
-		const trend = (metric: Metric) => <TrendChart daily={data.daily} metric={metric} days={days} />;
-		add("clicks", <Stat label="Clicks" value={<Count value={current.clicks} />} {...compared(current.clicks, previous.clicks)} chart={trend("clicks")} />);
-		add(
-			"impressions",
-			<Stat label="Impressions" value={<Count value={current.impressions} />} {...compared(current.impressions, previous.impressions)} chart={trend("impressions")} />,
-		);
-		add(
-			"ctr",
-			<Stat
-				label="CTR"
-				value={percent(current.ctr)}
-				change={previous.ctr > 0 && <Delta diff={(current.ctr - previous.ctr) * 100} digits={1} unit=" pts" />}
-				note={`Previous: ${percent(previous.ctr)}`}
-				chart={trend("ctr")}
-			/>,
-		);
-		add(
-			"position",
-			<Stat
-				label="Average position"
-				value={position(current.position)}
-				// Places gained: a smaller position is better.
-				change={current.position > 0 && previous.position > 0 && <Delta diff={previous.position - current.position} digits={1} />}
-				note={`Previous: ${position(previous.position)}`}
-				chart={trend("position")}
-			/>,
-		);
-	} else if (latest) {
-		add(
-			"traffic",
-			<Stat
-				label="Organic traffic / month (estimate)"
-				value={<Count value={latest.traffic} />}
-				note={data.gsc ? "Click Sync for real data" : "DataForSEO. Connect Search Console for real data."}
-			/>,
-		);
-		add("keywords", <Stat label="Organic keywords" value={<Count value={latest.keywords} />} />);
-		add("value", <Stat label="Estimated value" value={<Count value={latest.value} prefix="$" />} />);
-	}
-	if (data.distribution.some(([, count]) => count > 0)) {
-		add(
-			"queries",
-			<Stat
-				label="Queries by position"
-				value={
-					<span className="flex flex-col gap-1 text-sm font-normal">
-						{data.distribution.map(([band, count]) => (
-							<span key={band} className="flex justify-between gap-4">
-								<span className="text-kumo-subtle">{band}</span>
-								<span className="font-semibold">
-									<Count value={count} />
-								</span>
-							</span>
-						))}
-					</span>
-				}
-			/>,
-		);
-	}
-	for (const [level, label] of [["onpage", "On-page score"], ["crawl", "Crawl score"], ["speed", "Speed score"]] as const) {
-		const summary = health[level];
-		if (summary) add(level, <Stat label={label} value={summary.score} />);
-	}
-	if (ai.checked) {
-		add(
-			"ai",
-			<Stat
-				label="Cited in AI Overviews"
-				value={`${Math.round((ai.cited / ai.checked) * 100)}%`}
-				note={
-					<>
-						<Count value={ai.cited} /> of <Count value={ai.checked} /> tracked keywords, <Count value={ai.shown} /> show an overview
-					</>
-				}
-			/>,
-		);
-	}
-	return boxes;
+const Big = ({ value, label }: { value: ReactNode; label: string }) => (
+	<div className="flex flex-col">
+		<span className="text-2xl font-semibold text-kumo-default">{value}</span>
+		<span className="text-xs text-kumo-subtle">{label}</span>
+	</div>
+);
+
+const Line = ({ label, children }: { label: ReactNode; children: ReactNode }) => (
+	<div className="flex justify-between gap-4 text-sm">
+		<span className="min-w-0 truncate text-kumo-subtle">{label}</span>
+		<span className="shrink-0 font-medium text-kumo-default">{children}</span>
+	</div>
+);
+
+function Audit({ data: { health, issues }, busy, run }: Props) {
+	const levels = ([["onpage", "On-page"], ["crawl", "Crawl"], ["speed", "Speed"]] as const).filter(([level]) => health[level]);
+	return (
+		<Score title="Site audit" page="audit" link="Fix issues">
+			{levels.length ? (
+				<>
+					{levels.map(([level, label]) => (
+						<Meter key={level} label={label} value={health[level]!.score} max={100} customValue={`${health[level]!.score} / 100`} />
+					))}
+					<div className="flex gap-6">
+						<Big value={number(issues.errors)} label="errors" />
+						<Big value={number(issues.warnings)} label="warnings" />
+					</div>
+				</>
+			) : (
+				<>
+					<Note>Not run yet. The on-page check is free.</Note>
+					<div>
+						<ActionButton id="onpage_run" busy={busy} run={run}>Run audit</ActionButton>
+					</div>
+				</>
+			)}
+		</Score>
+	);
 }
 
-function Content({ data, days, busy, run }: { data: Views["overview"]; days: number; busy: string; run: Run }) {
-	const { domain, competitors } = data;
-	const boxes = numberBoxes(data, days, useLiveUsers(data.ga4));
+const Movers = ({ title, rows }: { title: string; rows: KeywordRow[] }) =>
+	rows.length ? (
+		<div className="flex flex-col gap-1">
+			<span className="text-xs text-kumo-subtle">{title}</span>
+			{rows.map((row) => (
+				<Line key={row.keyword} label={row.keyword}>
+					<span className={row.change! > 0 ? "text-kumo-success" : "text-kumo-danger"}>
+						{row.change! > 0 ? "+" : ""}
+						{row.change!.toFixed(1)}
+					</span>{" "}
+					at {position(row.position)}
+				</Line>
+			))}
+		</div>
+	) : null;
+
+function Keywords({ data: { keywords } }: Props) {
+	return (
+		<Score title="Keywords" source={keywords.source === "gsc" ? "GSC" : keywords.source ? "DFS" : undefined} page="keywords" link="See keywords">
+			{keywords.source ? (
+				<>
+					<div className="flex gap-6">
+						<Big value={<Count value={keywords.total} />} label="organic keywords" />
+						<Big value={<Count value={keywords.traffic} />} label={keywords.source === "gsc" ? "clicks, 28 days" : "estimated visits a month"} />
+					</div>
+					<Movers title="Moved up" rows={keywords.up} />
+					<Movers title="Moved down" rows={keywords.down} />
+				</>
+			) : (
+				<Note>Connect Search Console and sync, or refresh keywords.</Note>
+			)}
+		</Score>
+	);
+}
+
+function Intents({ data: { keywords } }: Props) {
+	const known = keywords.intents.some((i) => i.keywords);
+	return (
+		<Score title="Search intents" source="DFS" page="keywords" link="Filter by intent">
+			{known ? (
+				<div className="flex flex-col gap-1">
+					<Line label="Intent">Keywords · clicks</Line>
+					{keywords.intents.map((i) => (
+						<Line key={i.intent} label={i.intent}>
+							{number(i.keywords)} · {number(i.clicks)}
+						</Line>
+					))}
+				</div>
+			) : (
+				<Note>Refresh keywords to see what searchers are after.</Note>
+			)}
+		</Score>
+	);
+}
+
+const share = (rate: Rate) => (rate.checked ? `${rate.cited} of ${rate.checked}` : "—");
+
+function Visibility({ data: { ai } }: Props) {
+	return (
+		<Score title="AI visibility" source="DFS" page="visibility" link="See AI answers">
+			<Line label="Tracked keywords citing us in AI Overviews">{share(ai.tracked)}</Line>
+			<Line label="Buyer questions citing us, Google">{share(ai.google)}</Line>
+			<Line label="Buyer questions citing us, ChatGPT">{share(ai.chatgpt)}</Line>
+			{ai.domains.length > 0 && (
+				<div className="flex flex-col gap-1">
+					<span className="text-xs text-kumo-subtle">Most cited domains</span>
+					{ai.domains.map((d) => (
+						<Line key={d.domain} label={d.domain}>{d.answers}</Line>
+					))}
+				</div>
+			)}
+		</Score>
+	);
+}
+
+function Competitors({ data: { competitors, domain, targetDomain } }: Props) {
+	const own = domain?.history.at(-1);
+	return (
+		<Score title="Competitors" source="DFS" page="competitors" link="Compare">
+			{competitors.length ? (
+				<>
+					<Line label={`${targetDomain} (you)`}>{own ? `${number(own.traffic)} visits` : "—"}</Line>
+					{competitors.map((c) => (
+						<div key={c.domain} className="flex flex-col">
+							<Line label={c.domain}>{c.history.length ? `${number(c.history.at(-1)!.traffic)} visits` : "—"}</Line>
+							<span className="text-xs text-kumo-subtle">
+								{number(c.commonCount)} shared keywords, {number(c.gapCount)} we miss
+							</span>
+						</div>
+					))}
+				</>
+			) : (
+				<Note>Add up to three competitors to compare.</Note>
+			)}
+		</Score>
+	);
+}
+
+function BacklinkCard({ data: { backlinks } }: Props) {
+	const latest = backlinks?.monthly.at(-1);
+	return (
+		<Score title="Backlinks" source="DFS" page="backlinks" link="See backlinks">
+			{backlinks?.summary ? (
+				<>
+					<div className="flex gap-6">
+						<Big value={<Count value={backlinks.summary.referringDomains} />} label="referring domains" />
+						<Big value={<Count value={backlinks.summary.backlinks} />} label="backlinks" />
+					</div>
+					{latest && (
+						<Line label={`Domains in ${latest.month}`}>
+							+{latest.newDomains} / -{latest.lostDomains}
+						</Line>
+					)}
+				</>
+			) : (
+				<Note>{backlinks ? "The summary is not available on this connection." : "Not fetched yet."}</Note>
+			)}
+		</Score>
+	);
+}
+
+function Positions({ data: { keywords, competitors, domain }, busy, run }: Props) {
+	const [source, setSource] = useState("");
+	const sources = [...new Set(keywords.history.map((r) => r.source))];
+	const shown = sources.find((s) => s === source) ?? (sources.includes("gsc") && keywords.history.filter((r) => r.source === "gsc").length > 1 ? "gsc" : sources.includes("dfs") ? "dfs" : "gsc");
 	return (
 		<>
-			{boxes.length ? <Boxes boxes={boxes} /> : <Note>No numbers yet. Connect your data in Settings, then sync.</Note>}
-
-			<NextActions actions={data.actions} busy={busy} run={run} />
-
-			{(!data.daily.length || competitors.length > 0) && (
-				<Card title="Estimated traffic">
+			<Card title="Keywords by position">
+				{sources.length > 1 && (
+					<Tabs
+						value={shown}
+						onValueChange={setSource}
+						tabs={[
+							{ value: "gsc", label: "Search Console" },
+							{ value: "dfs", label: "DataForSEO" },
+						]}
+					/>
+				)}
+				<BandsChart history={keywords.history.filter((r) => r.source === shown)} />
+				<Note>
+					{shown === "gsc"
+						? "Our queries, one snapshot per month from the daily sync."
+						: "DataForSEO estimate, including past months once keywords are refreshed."}
+				</Note>
+				{!sources.length && (
+					<div>
+						<ActionButton id="sync_now" busy={busy} run={run}>Sync Search Console</ActionButton>
+					</div>
+				)}
+			</Card>
+			{competitors.length > 0 && (
+				<Card title="Estimated traffic against competitors">
 					<TrafficChart
 						domains={[
 							...(domain ? [{ name: "You", history: domain.history }] : []),
@@ -254,33 +269,29 @@ function Content({ data, days, busy, run }: { data: Views["overview"]; days: num
 	);
 }
 
-function NextActions({ actions, busy, run }: { actions: NextAction[]; busy: string; run: Run }) {
-	const control = (action: NextAction) => {
-		if (action.run) {
-			return (
-				<ActionButton id={action.run.id} value={action.run.value} busy={busy} run={run}>
-					{action.button}
-				</ActionButton>
-			);
-		}
-		const href = action.entry
-			? contentHref(action.entry.collection, action.entry.id)
-			: action.page
-				? pageHref(action.page)
-				: action.url;
-		return href ? <TextLink href={href}>{action.button}</TextLink> : null;
-	};
+function Opportunities({ data: { opportunities }, busy, run }: Props) {
+	const [tab, setTab] = useState<Tab>("quick");
+	const rows = topOpportunities(opportunities, tab);
 	return (
-		<Card title="Next actions">
+		<Card title="Top opportunities">
+			<Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} tabs={Object.entries(TABS).map(([value, label]) => ({ value, label }))} />
 			<DataTable
-				empty="Nothing to do yet. Connect Search Console, run the site checks, or add a competitor."
-				columns={["Why", "What", "Details", "Action"]}
-				rows={actions.map((action) => ({
-					key: action.key,
-					cells: [<Badge variant={action.kind === "error" || action.kind === "decay" ? "error" : "secondary"}>{KINDS[action.kind]}</Badge>, action.subject, action.detail, control(action)],
+				empty="Nothing here yet. Connect Search Console, run the audit, refresh keywords or add a competitor."
+				columns={["Why", "What", "Details", "Est. clicks", "Action"]}
+				rows={rows.map((row) => ({
+					key: row.key,
+					cells: [
+						<Badge variant={row.rule === "critical" || row.rule === "declining" ? "error" : "secondary"}>{RULES[row.rule].title}</Badge>,
+						row.subject,
+						row.detail,
+						row.gain ? `+${number(row.gain)}` : "—",
+						<Actions actions={row.actions} busy={busy} run={run} />,
+					],
 				}))}
 			/>
-			{actions.some((a) => a.button === "Rewrite title") && <Note>Rewrite title opens the post; use the SEO Autopilot panel there.</Note>}
+			<div>
+				<PageLink page="opportunities">All opportunities</PageLink>
+			</div>
 		</Card>
 	);
 }

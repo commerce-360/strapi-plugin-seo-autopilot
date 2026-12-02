@@ -11,6 +11,12 @@ export const CRON = {
 	inspect: "*/15 * * * *",
 	speed: "*/20 * * * *",
 	crawl: "7 * * * *",
+	keywords: "30 7 * * *",
+	prompts: "5-55/10 * * * *",
+	backlinks: "45 7 * * *",
+	queue: "*/15 * * * *",
+	publish: "5,35 * * * *",
+	outcomes: "30 9 * * *",
 };
 
 export type TaskName = keyof typeof CRON;

@@ -3,26 +3,30 @@
  */
 import type { PluginContext } from "emdash";
 import { errorMessage } from "./lib/http";
-import { PROVIDERS } from "./lib/providers";
 import { loadSettings, SECRET_KEYS, TEXT_KEYS } from "./lib/settings";
-import { queryAll, store } from "./lib/store";
-import { loadActionData, nextActions } from "./services/actions";
+import { store } from "./lib/store";
+import { isViewName, loadView, SUGGESTED_KEY } from "./loaders";
 import { DEFAULT_SECTIONS, MAX_SECTIONS } from "./services/ai-writer";
-import { currentSpend } from "./services/budget";
+import { refreshBacklinks } from "./services/backlinks";
 import { competitorDomains } from "./services/dataforseo";
 import { runDigest } from "./services/digest";
-import { ga4LiveUsers, googleToken, gscEnabled, ga4Enabled } from "./services/google";
-import { crawlStep, healthKey, inspectStep, runOnPage, speedStep } from "./services/health";
-import { listCompetitors, OVERVIEW_KEY, refreshOverview, removeCompetitor, saveCompetitor } from "./services/insights";
+import { crawlStep, inspectStep, runOnPage, speedStep } from "./services/health";
+import { listCompetitors, refreshOverview, removeCompetitor, saveCompetitor } from "./services/insights";
 import { enqueue, runNextStep, startAudit } from "./services/jobs";
+import { refreshKeywords, scoreKeywords } from "./services/keywords";
+import { deleteList, readLists, removeFromList, saveToList, trackKeywords } from "./services/lists";
+import { getProfile, learnSite, rateCompetitors, rateKeywords, readScores, saveProfile } from "./services/profile";
+import { addPrompts, checkPrompts, editPrompt, generatePrompts, removePrompt } from "./services/prompts";
+import { publishNow } from "./services/publish";
+import { addToQueue, moveInQueue, pauseQueue, removeFromQueue, runQueued, saveAutomation, saveSchedule, type NewItem } from "./services/queue";
 import { checkRanks } from "./services/ranks";
-import { describeCluster, refreshVisibility, runResearch, VISIBILITY_KEY } from "./services/research";
-import { statusKey } from "./services/scheduler";
-import { CRON, ensureSchedules, type TaskName } from "./services/schedules";
+import { refreshVisibility, runResearch } from "./services/research";
+import { ensureSchedules } from "./services/schedules";
+import { exitSetup, finishSetup, passStep } from "./services/setup";
 import { checkSetup, type Check } from "./services/setup-check";
-import { DAILY_KEY, GSC_KEY, syncAnalytics, syncSearchConsole, VIEWS_KEY } from "./services/sync";
-import type { Health, Tasks, ViewName, Views } from "./views";
-import type { AiVisibility, ArticleFormat, DailyTotal, HealthSummary, Keyword, Overview, QuerySnapshot, PageViews } from "./types";
+import { syncAnalytics, syncSearchConsole } from "./services/sync";
+import type { ArticleFormat, Keyword } from "./types";
+import type { Views } from "./views";
 
 interface ActionInput {
 	action_id: string;
@@ -31,7 +35,6 @@ interface ActionInput {
 }
 
 const FORMATS: ArticleFormat[] = ["article", "how-to", "comparison", "list"];
-const SUGGESTED_KEY = "research:suggested";
 
 export interface ActionResult {
 	type: "success" | "error" | "info";
@@ -45,190 +48,12 @@ export interface ActionResult {
 const record = (value: unknown): Record<string, unknown> =>
 	value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 
-/** Data cached for a previous domain is not shown. */
-async function cachedOverview(ctx: PluginContext) {
-	const [{ targetDomain }, cached] = await Promise.all([loadSettings(ctx), ctx.kv.get<Overview>(OVERVIEW_KEY)]);
-	return cached?.domain === targetDomain ? cached : null;
-}
-
-async function health(ctx: PluginContext): Promise<Health> {
-	const [onpage, crawl, speed] = await Promise.all(
-		(["onpage", "crawl", "speed"] as const).map((level) => ctx.kv.get<HealthSummary>(healthKey(level))),
-	);
-	return { onpage: onpage ?? null, crawl: crawl ?? null, speed: speed ?? null };
-}
-
-async function tasks(ctx: PluginContext): Promise<Tasks> {
-	const names = Object.keys(CRON) as TaskName[];
-	const values = await Promise.all(names.map((name) => ctx.kv.get<Tasks[TaskName]>(statusKey(name))));
-	return Object.fromEntries(names.flatMap((name, i) => (values[i] ? [[name, values[i]]] : [])));
-}
-
-function distribution(positions: number[]): [string, number][] {
-	const band = (min: number, max: number) => positions.filter((p) => p >= min && p < max).length;
-	return [
-		["Top 3", band(0.1, 3.5)],
-		["4-10", band(3.5, 10.5)],
-		["11-20", band(10.5, 20.5)],
-		["21+", band(20.5, Infinity)],
-	];
-}
-
-const loaders: { [K in ViewName]: (ctx: PluginContext) => Promise<Views[K]> } = {
-	overview: async (ctx) => {
-		const [settings, data, daily, domain, summaries, views] = await Promise.all([
-			loadSettings(ctx),
-			loadActionData(ctx),
-			ctx.kv.get<DailyTotal[]>(DAILY_KEY),
-			cachedOverview(ctx),
-			health(ctx),
-			ctx.kv.get<PageViews>(VIEWS_KEY),
-		]);
-		const checked = data.posts.filter((p) => p.data.tracking && p.data.aiOverview);
-		return {
-			gsc: gscEnabled(settings),
-			ga4: ga4Enabled(settings),
-			// Numbers cached for another property are not shown.
-			views: ga4Enabled(settings) && views?.property === settings.ga4PropertyId ? views.daily : null,
-			daily: daily ?? [],
-			distribution: distribution(data.queries.map((q) => q.position)),
-			actions: nextActions(data),
-			health: summaries,
-			domain,
-			competitors: data.competitors,
-			ai: {
-				cited: checked.filter((p) => p.data.aiOverview!.cited).length,
-				shown: checked.filter((p) => p.data.aiOverview!.present).length,
-				checked: checked.length,
-			},
-		};
-	},
-	/** Asked for on its own, and repeatedly, so a slow or failing GA4 never holds up the overview. */
-	live: async (ctx) => {
-		const settings = await loadSettings(ctx);
-		if (!ga4Enabled(settings)) return { users: null };
-		return { users: await ga4LiveUsers(ctx, settings, await googleToken(ctx, settings)) };
-	},
-	performance: async (ctx) => {
-		const db = store(ctx);
-		const [settings, synced, pages, queries, posts, guidelines, status] = await Promise.all([
-			loadSettings(ctx),
-			ctx.kv.get<{ at: string }>(GSC_KEY),
-			db.pages.query({ orderBy: { clicks: "desc" }, limit: 100 }),
-			db.queries.query({ orderBy: { clicks: "desc" }, limit: 100 }),
-			queryAll(db.tracked, { orderBy: { createdAt: "desc" } }, 300),
-			db.guidelines.query({ orderBy: { createdAt: "desc" }, limit: 30 }),
-			tasks(ctx),
-		]);
-		return {
-			gsc: gscEnabled(settings),
-			ga4: ga4Enabled(settings),
-			syncedAt: synced?.at ?? "",
-			pages: pages.items.map((r) => r.data),
-			queries: queries.items.map((r) => r.data),
-			posts,
-			guidelines: guidelines.items,
-			tasks: status,
-		};
-	},
-	research: async (ctx) => {
-		const db = store(ctx);
-		const [settings, research, queries, competitors, domain, suggested, visibility] = await Promise.all([
-			loadSettings(ctx),
-			db.research.query({ orderBy: { createdAt: "desc" }, limit: 10 }),
-			queryAll(db.queries),
-			listCompetitors(ctx),
-			cachedOverview(ctx),
-			ctx.kv.get<Views["research"]["suggested"]>(SUGGESTED_KEY),
-			ctx.kv.get<AiVisibility>(VISIBILITY_KEY),
-		]);
-		const ranking = new Map<string, QuerySnapshot>(queries.map((r) => [r.data.query.toLowerCase(), r.data]));
-		const seen = new Set<string>();
-		// Newest research wins when two have a topic of the same name.
-		const topics = research.items.flatMap(({ id, data }) =>
-			(data.clusters ?? []).flatMap((cluster, i) => {
-				const name = cluster.name.toLowerCase();
-				if (seen.has(name)) return [];
-				seen.add(name);
-				return [describeCluster(cluster, `${id}|${i}`, ranking)];
-			}),
-		);
-		const { targetDomain, locationCode, languageCode } = settings;
-		return {
-			research: research.items[0] ?? null,
-			topics: topics.sort((a, b) => b.volume - a.volume),
-			competitors,
-			domain,
-			suggested: suggested ?? [],
-			visibility,
-			targetDomain,
-			locationCode,
-			languageCode,
-		};
-	},
-	writer: async (ctx) => {
-		const [jobs, spend, settings] = await Promise.all([
-			store(ctx).jobs.query({ orderBy: { createdAt: "desc" }, limit: 10 }),
-			currentSpend(ctx),
-			loadSettings(ctx),
-		]);
-		return {
-			// Only what the page shows: section text and fetched pages stay on the server.
-			jobs: jobs.items.map(({ id, data }) => {
-				const { serp: _, pages: __, blocks: ___, cluster: ____, ...job } = data;
-				return { id, data: job };
-			}),
-			spend,
-			budgetUsd: settings.budgetUsd,
-			budgetTokens: settings.budgetTokens,
-		};
-	},
-	health: async (ctx) => {
-		const db = store(ctx);
-		const [summaries, issues, status, posts] = await Promise.all([health(ctx), queryAll(db.issues, {}, 900), tasks(ctx), queryAll(db.tracked)]);
-		return {
-			summaries,
-			issues,
-			tasks: status,
-			inspected: {
-				indexed: posts.filter((p) => p.data.index?.indexed).length,
-				notIndexed: posts.filter((p) => p.data.index && !p.data.index.indexed).length,
-				pending: posts.filter((p) => !p.data.index).length,
-			},
-		};
-	},
-	/** Secrets never leave the server: the page only learns whether each one is stored. */
-	settings: async (ctx) => {
-		const [settings, spend] = await Promise.all([loadSettings(ctx), currentSpend(ctx)]);
-		const { dataforseoLogin, dataforseoPassword, tregToken, llmApiKey, gscServiceAccount, pagespeedKey, mailflareKey, ...values } = settings;
-		const preset = PROVIDERS[values.llmProvider];
-		const writerDefault = preset.writerModel === preset.model ? values.llmModel : preset.writerModel;
-		return {
-			values: {
-				...values,
-				llmModel: values.llmModel === preset.model ? "" : values.llmModel,
-				writerModel: values.writerModel === writerDefault ? "" : values.writerModel,
-			},
-			saved: {
-				dataforseoLogin: Boolean(dataforseoLogin),
-				dataforseoPassword: Boolean(dataforseoPassword),
-				tregToken: Boolean(tregToken),
-				llmApiKey: Boolean(llmApiKey),
-				gscServiceAccount: Boolean(gscServiceAccount),
-				pagespeedKey: Boolean(pagespeedKey),
-				mailflareKey: Boolean(mailflareKey),
-			},
-			spend,
-		};
-	},
-	activity: async (ctx) => ({ tasks: await tasks(ctx) }),
-};
-
 export async function view(ctx: PluginContext, input: unknown) {
 	const name = String(record(input).name ?? "");
-	if (!Object.hasOwn(loaders, name)) throw new Error("Unknown view");
-	await ensureSchedules(ctx);
-	return loaders[name as ViewName](ctx);
+	if (!isViewName(name)) throw new Error("Unknown view");
+	// The top bar asks on every page, next to the page's own view.
+	if (name !== "nav") await ensureSchedules(ctx);
+	return loadView(ctx, name);
 }
 
 /** Returns true when the stored AI key was removed because it belongs to another endpoint. */
@@ -245,7 +70,7 @@ async function saveSettings(ctx: PluginContext, values: Record<string, unknown>)
 	}
 	const location = Number(values.locationCode);
 	if (Number.isInteger(location) && location > 0) writes.push(ctx.settings.set("locationCode", location));
-	for (const key of ["budgetUsd", "budgetTokens", "digestDay"]) {
+	for (const key of ["budgetUsd", "budgetTokens", "digestDay", "keywordLimit"]) {
 		if (values[key] === undefined) continue;
 		const amount = Number(values[key]);
 		if (Number.isFinite(amount) && amount >= -1) writes.push(ctx.settings.set(key, amount));
@@ -260,17 +85,15 @@ async function saveSettings(ctx: PluginContext, values: Record<string, unknown>)
 	return true;
 }
 
-/** Queue a draft for the first keyword, with the others as its cluster. */
-async function writeFrom(ctx: PluginContext, cluster: Keyword[], keyword = cluster[0]!.keyword): Promise<void> {
-	await enqueue(ctx, { kind: "draft", keyword, cluster: cluster.slice(0, 12) });
-}
+const text = (value: unknown, max = 200) => String(value ?? "").trim().slice(0, max);
+
+const optional = (value: unknown) => (value === "" || value === null || value === undefined || !Number.isFinite(Number(value)) ? null : Number(value));
 
 async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionResult> {
 	const db = store(ctx);
 	const { values } = input;
 	const value = typeof input.value === "string" ? input.value : "";
 	const done = (message: string, type: ActionResult["type"] = "success"): ActionResult => ({ type, message });
-	const queued = () => done("Draft job queued. Progress is on the Writer page.");
 	const post = async () => {
 		const found = await db.tracked.get(value);
 		if (!found) throw new Error("That post is no longer listed");
@@ -301,7 +124,9 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 			const found = await post();
 			const tracking = input.action_id === "track";
 			if (tracking && !found.keyword) return done("Set a keyword for this post first", "info");
-			await db.tracked.put(value, { ...found, tracking, taskId: "", lastCheckedAt: tracking ? "" : found.lastCheckedAt });
+			// A keyword tracked on its own has nothing left once tracking stops.
+			if (!tracking && !found.entryId) await db.tracked.delete(value);
+			else await db.tracked.put(value, { ...found, tracking, taskId: "", lastCheckedAt: tracking ? "" : found.lastCheckedAt });
 			return done(tracking ? "Tracking daily" : "Tracking stopped");
 		}
 		case "set_keyword": {
@@ -322,8 +147,10 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 			return done(await inspectStep(ctx), "info");
 		case "audit": {
 			const found = await post();
-			if (!found.keyword) return done("Set a keyword for this post first", "info");
-			await startAudit(ctx, value, found);
+			// The suggestion may be about another query than the post's own keyword.
+			const keyword = text(values.keyword) || found.keyword;
+			if (!keyword || !found.entryId) return done("Set a keyword for this post first", "info");
+			await startAudit(ctx, value, { ...found, keyword });
 			return done("Refresh audit queued. Progress is on the Writer page.");
 		}
 		case "delete_guideline":
@@ -338,13 +165,19 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 			return done(await speedStep(ctx, true), "info");
 
 		case "writer_start": {
-			const keyword = String(values.keyword ?? "").trim().slice(0, 200);
+			const keyword = text(values.keyword);
 			if (!keyword) return done("Enter a target keyword", "info");
 			const format = FORMATS.find((f) => f === values.format) ?? "article";
 			const sections = Math.min(Number(values.sections) || DEFAULT_SECTIONS, MAX_SECTIONS);
-			const notes = String(values.notes ?? "").trim().slice(0, 1000);
-			await enqueue(ctx, { kind: "draft", keyword, format, sections, notes });
-			return queued();
+			const notes = text(values.notes, 1000);
+			const cluster: Keyword[] = text(values.cluster, 2000)
+				.split("\n")
+				.map((k) => k.trim())
+				.filter(Boolean)
+				.slice(0, 12)
+				.map((k) => ({ keyword: k, volume: null, difficulty: null, intent: null }));
+			await enqueue(ctx, { kind: "draft", keyword, format, sections, notes, cluster });
+			return done("Draft job queued");
 		}
 		case "writer_step":
 			return done(await runNextStep(ctx), "info");
@@ -367,41 +200,183 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 			await runResearch(ctx, query);
 			return done("Research complete");
 		}
-		case "write_topic": {
-			const [id, index] = value.split("|");
-			const cluster = (id ? await db.research.get(id) : null)?.clusters?.[Number(index)];
-			if (!cluster) return done("Run the research again", "info");
-			await writeFrom(ctx, cluster.keywords, cluster.name);
-			return queued();
-		}
 		case "competitor_add": {
-			const domain = await saveCompetitor(ctx, String(values.domain ?? value));
-			return { ...done("Competitor updated"), domain };
+			const inputs = text(values.domains ?? values.domain ?? value, 1000).split("\n").filter(Boolean);
+			const added: string[] = [];
+			// One at a time: each save rewrites the stored list.
+			for (const input of inputs.length ? inputs : [""]) added.push(await saveCompetitor(ctx, input));
+			// The score is extra: a missing AI key or a failed request leaves it empty.
+			const scores = await readScores(ctx);
+			await rateCompetitors(ctx, added.filter((d) => scores[d] === undefined)).catch(() => {});
+			await scoreKeywords(ctx).catch(() => {});
+			return { ...done(added.length > 1 ? `Added ${added.length} competitors` : "Competitor updated"), domain: added.at(-1)! };
 		}
 		case "competitor_suggest": {
 			const suggested = await competitorDomains(ctx, await loadSettings(ctx));
 			await ctx.kv.set(SUGGESTED_KEY, suggested);
-			return done(`Found ${suggested.length} domain(s)`);
+			const [profile, added] = await Promise.all([getProfile(ctx), listCompetitors(ctx)]);
+			const all = [...suggested, ...added].map((c) => c.domain).concat(profile?.competitors ?? []);
+			const unrated = await rateCompetitors(ctx, all).then(
+				() => "",
+				(error: unknown) => `. Not scored: ${error instanceof Error ? error.message : String(error)}`,
+			);
+			return done(`Found ${suggested.length} domain(s)${unrated}`);
 		}
 		case "competitor_remove":
 			await removeCompetitor(ctx, value);
 			return done("Competitor removed");
 		case "competitor_refresh":
 			await saveCompetitor(ctx, value);
+			await scoreKeywords(ctx).catch(() => {});
 			return done("Competitor updated");
-		case "write_gap": {
-			const [domain, index] = value.split("|");
-			const competitor = (await listCompetitors(ctx)).find((c) => c.domain === domain);
-			const chosen = competitor?.gap[Number(index)];
-			if (!competitor || !chosen) return done("Refresh this competitor", "info");
-			const words = new Set(chosen.keyword.split(" ").filter((w) => w.length > 3));
-			const related = competitor.gap.filter((k) => k !== chosen && k.keyword.split(" ").some((w) => words.has(w)));
-			await writeFrom(ctx, [chosen, ...related]);
-			return queued();
-		}
 		case "visibility_refresh":
 			await refreshVisibility(ctx);
 			return done("AI visibility updated");
+
+		case "learn_site": {
+			const message = await learnSite(ctx);
+			const { suggestions } = (await loadView(ctx, "setup")) as Views["setup"];
+			const unrated = await rateKeywords(ctx, suggestions.map((s) => s.keyword)).then(
+				() => "",
+				(error: unknown) => `. Keywords not scored: ${errorMessage(error)}`,
+			);
+			return done(`${message}${unrated}`);
+		}
+		case "keywords_score":
+			return done(await scoreKeywords(ctx));
+		case "keywords_rate":
+			return done(`Scored ${await rateKeywords(ctx, text(values.keywords, 20_000).split("\n"))} keyword(s)`);
+		case "profile_save":
+			await saveProfile(ctx, values);
+			return done("Profile saved");
+		case "setup_pass":
+			await passStep(ctx, value);
+			return done("Step saved");
+		case "setup_exit":
+			await exitSetup(ctx);
+			return done("Setup closed. Reopen it from the bottom of Overview.", "info");
+		case "setup_finish":
+			await finishSetup(ctx);
+			return done("Setup finished");
+
+		case "keywords_refresh":
+			return done(await refreshKeywords(ctx), "info");
+		case "list_add": {
+			const keyword = text(values.keyword);
+			if (!keyword) return done("Choose a keyword", "info");
+			const name = await saveToList(ctx, text(values.list, 80), [
+				{
+					keyword,
+					volume: optional(values.volume),
+					difficulty: optional(values.difficulty),
+					intent: text(values.intent, 30) || null,
+				},
+			]);
+			return done(`Saved to "${name}"`);
+		}
+		case "list_add_many": {
+			const items = (JSON.parse(String(values.items ?? "[]")) as Record<string, unknown>[]).flatMap((item) => {
+				const keyword = text(item.keyword);
+				return keyword
+					? [{ keyword, volume: optional(item.volume), difficulty: optional(item.difficulty), intent: text(item.intent, 30) || null }]
+					: [];
+			});
+			if (!items.length) return done("Choose a keyword", "info");
+			const name = await saveToList(ctx, text(values.list, 80), items);
+			return done(`Saved to "${name}"`);
+		}
+		case "list_add_topic": {
+			// `researchId|clusterIndex`
+			const [id = "", index] = value.split("|");
+			const cluster = (await db.research.get(id))?.clusters?.[Number(index)];
+			if (!cluster) return done("That topic is no longer there", "info");
+			const name = await saveToList(ctx, cluster.name, cluster.keywords);
+			return done(`Saved to "${name}"`);
+		}
+		case "list_remove":
+			await removeFromList(ctx, value, String(values.keyword ?? ""));
+			return done("Keyword removed");
+		case "list_delete":
+			await deleteList(ctx, value);
+			return done("List deleted");
+		case "list_track": {
+			const list = (await readLists(ctx)).find((l) => l.id === value);
+			if (!list) return done("That list is no longer there", "info");
+			const added = await trackKeywords(ctx, list.keywords.map((k) => k.keyword));
+			return done(added ? `Tracking ${added} more keyword(s) daily` : "All of them are tracked already", added ? "success" : "info");
+		}
+		case "track_keyword": {
+			const added = await trackKeywords(ctx, text(values.keywords ?? values.keyword, 8000).split("\n"));
+			const message = added > 1 ? `Tracking ${added} keywords daily` : "Tracking daily";
+			return done(added ? message : "Already tracked", added ? "success" : "info");
+		}
+
+		case "queue_add": {
+			const items = (JSON.parse(String(values.items ?? "[]")) as Record<string, unknown>[]).map(
+				(item): NewItem => ({
+					keyword: text(item.keyword),
+					cluster: Array.isArray(item.cluster) ? item.cluster.map((k) => text(k)) : [],
+					postKey: text(item.postKey),
+				}),
+			);
+			const added = await addToQueue(ctx, items);
+			return done(added ? `Added ${added} to the queue` : "Already queued, or the queue is full", added ? "success" : "info");
+		}
+		case "queue_schedule":
+			await saveSchedule(ctx, {
+				days: text(values.days).split(",").filter(Boolean).map(Number),
+				hour: Number(values.hour),
+				format: FORMATS.find((f) => f === values.format) ?? "article",
+				sections: Number(values.sections),
+			});
+			await ensureSchedules(ctx);
+			return done("Schedule saved");
+		case "queue_automation": {
+			const on = (key: string) => values[key] === true || values[key] === "true";
+			await saveAutomation(ctx, {
+				autoFill: on("autoFill"),
+				fillBelow: Number(values.fillBelow),
+				autoPublish: on("autoPublish"),
+				holdHours: Number(values.holdHours),
+				maxPerWeek: Number(values.maxPerWeek),
+				autoRefresh: on("autoRefresh"),
+			});
+			await ensureSchedules(ctx);
+			return done("Automation saved");
+		}
+		case "autopost_publish":
+			return done(await publishNow(ctx, value));
+		case "queue_pause":
+			await pauseQueue(ctx, value === "on");
+			return done(value === "on" ? "Queue paused" : "Queue resumed");
+		case "queue_move":
+			await moveInQueue(ctx, value, Number(values.by) < 0 ? -1 : 1);
+			return done("Order saved");
+		case "queue_remove":
+			await removeFromQueue(ctx, value);
+			return done("Removed from the queue");
+		case "queue_run":
+			return done(await runQueued(ctx, value), "info");
+
+		case "prompts_generate":
+			return done(await generatePrompts(ctx));
+		case "prompt_add":
+			return (await addPrompts(ctx, [text(values.text, 500)])) ? done("Question added") : done("Empty, already listed, or the list is full", "info");
+		case "prompt_edit": {
+			const question = text(values.text, 500);
+			if (!question) return done("Enter a question", "info");
+			await editPrompt(ctx, value, question);
+			return done("Question saved");
+		}
+		case "prompt_remove":
+			await removePrompt(ctx, value);
+			return done("Question removed");
+		case "prompts_check":
+			return done(await checkPrompts(ctx, true), "info");
+
+		case "backlinks_refresh":
+			return done(await refreshBacklinks(ctx), "info");
+
 		default:
 			return done("Unknown action", "error");
 	}

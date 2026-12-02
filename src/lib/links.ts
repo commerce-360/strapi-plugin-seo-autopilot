@@ -1,12 +1,13 @@
 /** Internal links, images and keyword placement, read from either body format. Pure. */
-import type { LinkNode } from "../types";
+import type { LinkIdea, LinkNode } from "../types";
 import { bodyToText } from "./blocks";
 import { pagePath } from "./format";
 
 interface PtBlock {
 	_type?: string;
 	alt?: string;
-	markDefs?: { _type?: string; href?: string; url?: string }[];
+	markDefs?: { _type?: string; _key?: string; href?: string; url?: string }[];
+	children?: { text?: string; marks?: string[] }[];
 }
 
 const MD_LINK = /(!?)\[([^\]]*)\]\(\s*([^)\s]+)[^)]*\)/g;
@@ -22,6 +23,63 @@ export function bodyLinks(body: unknown): string[] {
 	return (body as PtBlock[]).flatMap((block) =>
 		(block.markDefs ?? []).map((def) => def.href ?? def.url ?? "").filter(Boolean),
 	);
+}
+
+/** Every link with the text it is on. */
+export function bodyAnchors(body: unknown): { text: string; href: string }[] {
+	if (typeof body === "string") {
+		return [
+			...[...body.matchAll(MD_LINK)].filter((m) => !m[1]).map((m) => ({ text: m[2]!, href: m[3]! })),
+			...[...body.matchAll(/<a\s[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)].map((m) => ({
+				text: m[2]!.replace(/<[^>]*>/g, ""),
+				href: m[1]!,
+			})),
+		];
+	}
+	if (!Array.isArray(body)) return [];
+	return (body as PtBlock[]).flatMap((block) =>
+		(block.markDefs ?? []).flatMap((def) => {
+			const href = def.href ?? def.url ?? "";
+			if (!href || !def._key) return [];
+			const text = (block.children ?? []).filter((c) => c.marks?.includes(def._key!)).map((c) => c.text ?? "").join("");
+			return [{ text, href }];
+		}),
+	);
+}
+
+const GENERIC = new Set(
+	["click here", "here", "read more", "more", "this", "link", "this link", "this page", "this post", "this article", "learn more", "see more", "see here", "website"],
+);
+
+/** Anchor text that says nothing about the page it points to. */
+export const isGenericAnchor = (text: string) =>
+	GENERIC.has(text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, "").replace(/\s+/g, " ").trim());
+
+/** Words padded with spaces, so a phrase only matches whole words. */
+const words = (text: string) => ` ${text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ")} `;
+
+/**
+ * Pages whose text contains another page's top search query but do not link to it. Single words
+ * are too common to be a useful match.
+ */
+export function linkIdeas(
+	pages: { path: string; text: string; out: string[] }[],
+	targets: { path: string; query: string }[],
+	limit = 100,
+): LinkIdea[] {
+	const wanted = targets
+		.map((t) => ({ ...t, phrase: words(t.query) }))
+		.filter((t) => t.phrase.trim().includes(" "));
+	const found: LinkIdea[] = [];
+	for (const page of pages) {
+		const text = words(page.text);
+		for (const target of wanted) {
+			if (found.length >= limit) return found;
+			if (target.path === page.path || page.out.includes(target.path) || !text.includes(target.phrase)) continue;
+			found.push({ from: page.path, to: target.path, query: target.query });
+		}
+	}
+	return found;
 }
 
 export function imagesWithoutAlt(body: unknown): number {

@@ -8,6 +8,56 @@ import type { ViewName, Views } from "../views";
 export const pageHref = (page: string) => `/_emdash/admin/plugins/${ID}/${page}`;
 export const contentHref = (collection: string, id: string) => `/_emdash/admin/content/${collection}/${id}`;
 
+/** Changes page without reloading the admin: its router watches history.pushState. */
+export const goTo = (page: string) => window.history.pushState({}, "", pageHref(page));
+
+/** What the Writer is opened with. */
+export interface Prefill {
+	keyword: string;
+	cluster?: string[];
+	/** Post to queue a refresh audit for, instead of a new draft. */
+	refresh?: string;
+}
+
+let prefill: Prefill | null = null;
+
+export function openWriter(next: Prefill) {
+	prefill = next;
+	goTo("writer");
+}
+
+export const peekPrefill = () => prefill;
+export const clearPrefill = () => {
+	prefill = null;
+};
+
+const SETTINGS_SAVED = "seo-autopilot:settings-saved";
+let backlinksOn = false;
+
+/** Whether the top bar lists Backlinks. Remembered between pages so the link does not blink. */
+export function useBacklinksNav() {
+	const [on, setOn] = useState(backlinksOn);
+	useEffect(() => {
+		let stopped = false;
+		const load = async () => {
+			try {
+				const data = await post<Views["nav"]>("view", { name: "nav" });
+				backlinksOn = data.backlinks;
+				if (!stopped) setOn(data.backlinks);
+			} catch {
+				// The page's own request shows the error.
+			}
+		};
+		void load();
+		window.addEventListener(SETTINGS_SAVED, load);
+		return () => {
+			stopped = true;
+			window.removeEventListener(SETTINGS_SAVED, load);
+		};
+	}, []);
+	return on;
+}
+
 async function post<T>(route: string, body: unknown): Promise<T> {
 	const response = await apiFetch(`/_emdash/api/plugins/${ID}/${route}`, {
 		method: "POST",
@@ -45,6 +95,7 @@ export function useView<K extends ViewName>(name: K) {
 		try {
 			const result = await post<ActionResult>("action", { action_id, ...options });
 			toasts.add({ title: result.message, variant: result.type === "error" ? "error" : "default" });
+			if (action_id === "save_settings") window.dispatchEvent(new Event(SETTINGS_SAVED));
 			await reload();
 			return result;
 		} catch (e) {

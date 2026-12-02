@@ -36,6 +36,10 @@ export interface Settings {
 	mailflareMailboxId: string;
 	/** Brand and product names, for AI visibility. */
 	brandTerms: string[];
+	/** Backlink data, off unless turned on: it is billed separately. */
+	backlinks: boolean;
+	/** Most ranked keywords fetched per refresh. Billed per row. */
+	keywordLimit: number;
 }
 
 export interface Keyword {
@@ -43,6 +47,118 @@ export interface Keyword {
 	volume: number | null;
 	difficulty: number | null;
 	intent: string | null;
+}
+
+export type CitedFeature = "ai_overview" | "featured_snippet";
+
+/** One keyword from DataForSEO: what we rank for, or the metrics of a Search Console query. */
+export interface KeywordRecord extends Keyword {
+	cpc: number | null;
+	/** Null when DataForSEO does not report us ranking for it. */
+	position: number | null;
+	/** Position at the refresh before, to show movement. */
+	previousPosition: number | null;
+	url: string;
+	/** Estimated monthly visits. */
+	traffic: number | null;
+	/** Result types seen on that results page. */
+	features: string[];
+	/** Features on that page that show or cite our site. */
+	citedIn: CitedFeature[];
+	updatedAt: string;
+}
+
+/** A keyword idea near our topics that we do not rank for. */
+export interface Idea extends Keyword {
+	pillar: string;
+}
+
+export interface Ideas {
+	updatedAt: string;
+	items: Idea[];
+}
+
+/** What the site analysis found. Editable. */
+export interface SiteProfile {
+	updatedAt: string;
+	/** Empty until a person confirms or edits it. */
+	reviewedAt: string;
+	/** Published entries read by the analysis. */
+	entries: number;
+	summary: string;
+	audience: string;
+	products: string[];
+	pillars: string[];
+	brandTerms: string[];
+	seedKeywords: string[];
+	competitors: string[];
+}
+
+export type Band = 0 | 1 | 2 | 3 | 4;
+
+/** Keyword counts per position band (1-3, 4-10, 11-20, 21-50, 51+) for one month and source. */
+export interface HistoryRow {
+	/** `YYYY-MM` */
+	month: string;
+	source: "gsc" | "dfs";
+	bands: [number, number, number, number, number];
+	keywords: number;
+	/** Clicks over 28 days (gsc) or estimated monthly visits (dfs). */
+	traffic: number;
+}
+
+export interface KeywordList {
+	id: string;
+	name: string;
+	createdAt: string;
+	keywords: Keyword[];
+}
+
+export interface PromptCheck {
+	checkedAt: string;
+	/** Whether an AI answer was shown at all. */
+	answered: boolean;
+	cited: boolean;
+	/** Domains the answer cites. */
+	domains: string[];
+	error?: string;
+}
+
+export type Engine = "google" | "chatgpt";
+
+/** A question buyers ask, checked in AI answers. */
+export interface Prompt {
+	id: string;
+	text: string;
+	createdAt: string;
+	google?: PromptCheck;
+	chatgpt?: PromptCheck;
+	/** When a run claimed each check, so overlapping runs do not pay twice. */
+	claimed?: Partial<Record<Engine, number>>;
+}
+
+export interface Prompts {
+	/** Set by the first manual check; the monthly refresh only runs after it. */
+	auto: boolean;
+	items: Prompt[];
+}
+
+export interface Backlinks {
+	domain: string;
+	updatedAt: string;
+	summary: { rank: number; backlinks: number; referringDomains: number; broken: number } | null;
+	domains: { domain: string; rank: number; backlinks: number; firstSeen: string }[];
+	/** Title, rank and surrounding words are missing from data fetched before they were kept. */
+	links: { from: string; to: string; domain: string; anchor: string; firstSeen: string; title?: string; rank?: number | null; before?: string; after?: string }[];
+	/** Newest first. Missing from data fetched before it was kept. */
+	recent?: Backlinks["links"];
+	broken: { from: string; to: string; status: number }[];
+	anchors: { anchor: string; backlinks: number; domains: number }[];
+	monthly: { month: string; newDomains: number; lostDomains: number; newLinks: number; lostLinks: number }[];
+	/** Domains linking to two or more competitors and not to us. */
+	intersect: { domain: string; rank: number; competitors: string[] }[];
+	/** Sections the connection could not provide, with the reason. */
+	unavailable: Record<string, string>;
 }
 
 export interface SerpResult {
@@ -132,6 +248,83 @@ export interface Job {
 	error?: string;
 }
 
+/** One article or refresh waiting for a slot. */
+export interface QueueItem {
+	id: string;
+	keyword: string;
+	/** Related keywords a new article also covers. */
+	cluster: string[];
+	/** Tracked post to refresh. Empty for a new article. */
+	postKey: string;
+	addedAt: string;
+	/** Estimated extra clicks a month, and the intent, kept to learn from the result. */
+	gain?: number | null;
+	intent?: string | null;
+	/** Added by the autopilot, not by a person. */
+	auto?: boolean;
+}
+
+export interface ContentQueue {
+	paused: boolean;
+	/** Weekdays with a slot, 0 = Sunday. Empty = off. */
+	days: number[];
+	/** Hour of each slot, UTC. */
+	hour: number;
+	format: ArticleFormat;
+	sections: number;
+	/** Fill the queue from the best opportunities when it holds fewer than `fillBelow`. */
+	autoFill: boolean;
+	fillBelow: number;
+	/** Publish drafts that pass the checks, after `holdHours`, at most `maxPerWeek` a week. */
+	autoPublish: boolean;
+	holdHours: number;
+	maxPerWeek: number;
+	/** Queue a refresh for published posts that earn nothing, and apply its proposal. */
+	autoRefresh: boolean;
+	/** Newest slot handled, in milliseconds. */
+	lastSlot: number;
+	items: QueueItem[];
+	/** Newest first. `jobId` is empty when the job could not be started. */
+	sent: (QueueItem & { startedAt: string; jobId: string; error: string })[];
+}
+
+/** What a post earned some weeks after it was published. */
+export interface OutcomeCheck {
+	day: 28 | 56;
+	at: string;
+	clicks: number;
+	impressions: number;
+	position: number | null;
+	weak: boolean;
+}
+
+export type AutoState = "writing" | "ready" | "blocked" | "published" | "failed";
+
+/** A draft the queue started, followed until its results are read. */
+export interface AutoPost {
+	/** Id of the writer job. */
+	id: string;
+	keyword: string;
+	intent: string | null;
+	gain: number | null;
+	startedAt: string;
+	state: AutoState;
+	collection: string;
+	entryId: string;
+	/** Why it is blocked or failed. */
+	reasons: string[];
+	/** When the draft passed or failed its first check. */
+	readyAt: string;
+	publishedAt: string;
+	/** Published by the autopilot, not by a person. */
+	byAutopilot: boolean;
+	checks: OutcomeCheck[];
+	/** The refresh queued for it, once it was weak. */
+	refreshJobId: string;
+	refreshQueued: boolean;
+	refreshApplied: boolean;
+}
+
 export type TrafficStatus = "Rising" | "Stable" | "Decaying";
 
 export interface RankPoint {
@@ -201,6 +394,8 @@ export interface PageSnapshot {
 	position: number;
 	prevClicks: number;
 	prevImpressions: number;
+	/** Clicks over a 28-day window six months ago. */
+	oldClicks?: number;
 	/** Change in clicks, percent. Null without earlier clicks. */
 	change: number | null;
 	status: TrafficStatus;
@@ -216,6 +411,9 @@ export interface QuerySnapshot extends QueryStats {
 	bestPath: string;
 	/** Other pages competing for this query. Empty when there is no cannibalization. */
 	competing: string[];
+	/** The 28 days before. Zero position when the query was not seen then. */
+	prevClicks?: number;
+	prevPosition?: number;
 	updatedAt: string;
 }
 
@@ -270,6 +468,14 @@ export interface LinkNode {
 	collection: string;
 	id: string;
 	out: string[];
+	updatedAt?: string;
+}
+
+/** A page that mentions another page's top query without linking to it. */
+export interface LinkIdea {
+	from: string;
+	to: string;
+	query: string;
 }
 
 export interface Cluster {
@@ -322,7 +528,13 @@ export interface Competitor {
 	commonCount: number;
 	gapCount: number;
 	gap: Keyword[];
-	common: Keyword[];
+	common: SharedKeyword[];
+}
+
+/** A keyword both domains rank for, with each position. */
+export interface SharedKeyword extends Keyword {
+	theirs?: number | null;
+	ours?: number | null;
 }
 
 export type ArticleFormat = "article" | "how-to" | "comparison" | "list";

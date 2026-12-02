@@ -1,9 +1,11 @@
 /** Daily Search Console and GA4 snapshots. One document per page and per query, so storage stays bounded. */
 import type { PluginContext } from "emdash";
 import { clickChange, pagePath, trafficStatus } from "../lib/format";
+import { countBands } from "../lib/keywords";
 import { loadSettings } from "../lib/settings";
 import { hashId, now, queryAll, replaceRows, store } from "../lib/store";
 import type { DailyTotal, PageSnapshot, QuerySnapshot, QueryStats } from "../types";
+import { saveHistory } from "./history";
 import { daysAgo, ga4Enabled, ga4LandingPages, ga4PageViews, googleToken, gscEnabled, searchAnalytics, type SearchRow } from "./google";
 
 export const DAILY_KEY = "gsc:daily";
@@ -44,7 +46,13 @@ const stats = (t: Totals) => ({
 });
 
 /** Build both snapshots from raw rows. Pure, so it can be checked without Google. */
-export function snapshots(current: SearchRow[], previous: SearchRow[], pairs: SearchRow[], updatedAt: string) {
+export function snapshots(
+	current: SearchRow[],
+	previous: SearchRow[],
+	pairs: SearchRow[],
+	updatedAt: string,
+	{ older = [] as SearchRow[], previousQueries = [] as SearchRow[] } = {},
+) {
 	// Several URLs (fragments, trailing slashes) can share one path.
 	const totals = new Map<string, Totals>();
 	const before = new Map<string, Totals>();
@@ -59,6 +67,14 @@ export function snapshots(current: SearchRow[], previous: SearchRow[], pairs: Se
 		add(before, path, row);
 		if (!urls.has(path)) urls.set(path, row.keys[0]!.split("#")[0]!);
 	}
+
+	const sixMonths = new Map<string, Totals>();
+	for (const row of older) {
+		const path = pagePath(row.keys[0]!);
+		add(sixMonths, path, row);
+		if (!urls.has(path)) urls.set(path, row.keys[0]!.split("#")[0]!);
+	}
+	const earlier = new Map(previousQueries.map((row) => [row.keys[0]!, row]));
 
 	const perPage = new Map<string, Map<string, Totals>>();
 	const perQuery = new Map<string, Map<string, Totals>>();
@@ -89,6 +105,7 @@ export function snapshots(current: SearchRow[], previous: SearchRow[], pairs: Se
 				ctr: now.impressions ? now.clicks / now.impressions : 0,
 				prevClicks: prior.clicks,
 				prevImpressions: prior.impressions,
+				oldClicks: sixMonths.get(path)?.clicks ?? 0,
 				change: clickChange(now.clicks, prior.clicks),
 				status: trafficStatus(now.clicks, prior.clicks),
 				topQuery: queries[0]?.query ?? "",
@@ -97,10 +114,10 @@ export function snapshots(current: SearchRow[], previous: SearchRow[], pairs: Se
 			};
 		})
 		// Pages that lost all traffic still matter, so earlier clicks count in the cut.
-		.sort((a, b) => b.clicks + b.prevClicks - (a.clicks + a.prevClicks) || b.impressions - a.impressions)
+		.sort((a, b) => b.clicks + b.prevClicks + b.oldClicks - (a.clicks + a.prevClicks + a.oldClicks) || b.impressions - a.impressions)
 		.slice(0, MAX_PAGES);
 
-	const queries: QuerySnapshot[] = [...perQuery]
+	const all: QuerySnapshot[] = [...perQuery]
 		.map(([query, paths]) => {
 			const list = [...paths].map(([path, t]) => ({ path, ...stats(t) })).sort(byTraffic);
 			const sum = list.reduce(
@@ -117,12 +134,14 @@ export function snapshots(current: SearchRow[], previous: SearchRow[], pairs: Se
 				ctr: sum.impressions ? sum.clicks / sum.impressions : 0,
 				bestPath: list[0]!.path,
 				competing,
+				prevClicks: earlier.get(query)?.clicks ?? 0,
+				prevPosition: earlier.get(query)?.position ?? 0,
 				updatedAt,
 			};
 		})
-		.sort(byTraffic)
-		.slice(0, MAX_QUERIES);
-	return { pages, queries };
+		.sort(byTraffic);
+	// Counted over every query, not only the ones kept.
+	return { pages, queries: all.slice(0, MAX_QUERIES), bands: countBands(all.map((q) => q.position)), total: all.length };
 }
 
 export async function syncSearchConsole(ctx: PluginContext): Promise<string> {
@@ -131,13 +150,17 @@ export async function syncSearchConsole(ctx: PluginContext): Promise<string> {
 	const token = await googleToken(ctx, s);
 	// Google's data lags by about three days.
 	const window = { startDate: daysAgo(30), endDate: daysAgo(3) };
-	const [current, previous, pairs, daily] = await Promise.all([
+	const before = { startDate: daysAgo(58), endDate: daysAgo(31) };
+	const [current, previous, pairs, daily, older, previousQueries] = await Promise.all([
 		searchAnalytics(ctx, s, token, { ...window, dimensions: ["page"] }),
-		searchAnalytics(ctx, s, token, { startDate: daysAgo(58), endDate: daysAgo(31), dimensions: ["page"] }),
+		searchAnalytics(ctx, s, token, { ...before, dimensions: ["page"] }),
 		searchAnalytics(ctx, s, token, { ...window, dimensions: ["page", "query"], rowLimit: 10_000 }),
 		searchAnalytics(ctx, s, token, { startDate: daysAgo(486), endDate: daysAgo(3), dimensions: ["date"] }),
+		// The same 28 days six months ago, to spot slow declines.
+		searchAnalytics(ctx, s, token, { startDate: daysAgo(212), endDate: daysAgo(185), dimensions: ["page"] }),
+		searchAnalytics(ctx, s, token, { ...before, dimensions: ["query"] }),
 	]);
-	const next = snapshots(current, previous, pairs, now());
+	const next = snapshots(current, previous, pairs, now(), { older, previousQueries });
 	const db = store(ctx);
 	const [oldPages, oldQueries] = await Promise.all([queryAll(db.pages, {}, 1_000), queryAll(db.queries, {}, 1_000)]);
 	// GA4 numbers come from another job and survive this one.
@@ -165,6 +188,18 @@ export async function syncSearchConsole(ctx: PluginContext): Promise<string> {
 	}));
 	await ctx.kv.set(DAILY_KEY, series);
 	await ctx.kv.set(GSC_KEY, { at: now(), property: s.gscSiteUrl });
+	if (next.total) {
+		// The latest month is overwritten daily; earlier ones keep their last snapshot.
+		await saveHistory(ctx, "gsc", s.gscSiteUrl, [
+			{
+				month: window.endDate.slice(0, 7),
+				source: "gsc",
+				bands: next.bands,
+				keywords: next.total,
+				traffic: next.pages.reduce((sum, p) => sum + p.clicks, 0),
+			},
+		]);
+	}
 	await defaultKeywords(ctx, next.pages);
 	return `Synced ${next.pages.length} pages and ${next.queries.length} queries`;
 }

@@ -5,7 +5,7 @@
 import type { PluginContext } from "emdash";
 import { cleanText } from "../lib/blocks";
 import { errorMessage, RateLimitError, requestJson, ServiceError, setCooldown } from "../lib/http";
-import type { AiVisibility, Keyword, MonthMetrics, PageOutline, Serp, Settings } from "../types";
+import type { AiVisibility, CitedFeature, Keyword, KeywordRecord, MonthMetrics, PageOutline, Serp, Settings, SharedKeyword } from "../types";
 import { checkBudget, recordSpend } from "./budget";
 
 const BASE = "https://api.dataforseo.com/v3";
@@ -43,7 +43,7 @@ function connection(s: Settings): { base: string; headers: Record<string, string
 }
 
 /** POST with a body, GET without one. Returns the whole envelope after rate limit and account errors. */
-async function send<T>(ctx: PluginContext, settings: Settings, path: string, tasks?: object[], free = false) {
+async function send<T>(ctx: PluginContext, settings: Settings, path: string, tasks?: object[], free = false, timeoutMs?: number) {
 	const { base, headers } = connection(settings);
 	// Reading results already paid for is always allowed.
 	if (!free && tasks) await checkBudget(ctx, settings, "usd");
@@ -51,7 +51,7 @@ async function send<T>(ctx: PluginContext, settings: Settings, path: string, tas
 		method: tasks ? "POST" : "GET",
 		headers: { ...headers, "Content-Type": "application/json" },
 		...(tasks ? { body: JSON.stringify(tasks) } : {}),
-	});
+	}, { timeoutMs });
 	// GET responses repeat the cost of the task that was already recorded when posted.
 	if (tasks) await recordSpend(ctx, { usd: body.cost });
 	const codes = [body.status_code, body.tasks?.[0]?.status_code];
@@ -61,16 +61,16 @@ async function send<T>(ctx: PluginContext, settings: Settings, path: string, tas
 	return body;
 }
 
-async function results<T>(ctx: PluginContext, settings: Settings, path: string, task?: object): Promise<T[]> {
-	const result = (await send<T>(ctx, settings, path, task ? [task] : undefined)).tasks?.[0];
+async function results<T>(ctx: PluginContext, settings: Settings, path: string, task?: object, timeoutMs?: number): Promise<T[]> {
+	const result = (await send<T>(ctx, settings, path, task ? [task] : undefined, false, timeoutMs)).tasks?.[0];
 	if (result?.status_code !== 20000) {
 		throw new ServiceError(SERVICE, `${result?.status_code ?? 0} ${result?.status_message ?? "no task in the response"}`);
 	}
 	return result.result ?? [];
 }
 
-const call = async <T>(ctx: PluginContext, settings: Settings, path: string, task?: object): Promise<T | null> =>
-	(await results<T>(ctx, settings, path, task))[0] ?? null;
+const call = async <T>(ctx: PluginContext, settings: Settings, path: string, task?: object, timeoutMs?: number): Promise<T | null> =>
+	(await results<T>(ctx, settings, path, task, timeoutMs))[0] ?? null;
 
 const locale = (s: Settings) => ({ location_code: s.locationCode, language_code: s.languageCode });
 
@@ -105,7 +105,11 @@ export async function keywordSuggestions(ctx: PluginContext, s: Settings, seed: 
 	return items.map(toKeyword);
 }
 
-type Intersection = { total_count?: number; items?: { keyword_data: KeywordData }[] | null };
+type RankElement = { rank_group?: number | null } | null;
+type Intersection = {
+	total_count?: number;
+	items?: { keyword_data: KeywordData; first_domain_serp_element?: RankElement; second_domain_serp_element?: RankElement }[] | null;
+};
 
 /**
  * Keywords `competitor` ranks for. With `shared` false: ones the target domain does not rank for.
@@ -120,7 +124,12 @@ async function intersection(ctx: PluginContext, s: Settings, competitor: string,
 		limit,
 		order_by: ["keyword_data.keyword_info.search_volume,desc"],
 	});
-	return { total: result?.total_count ?? 0, keywords: (result?.items ?? []).map((item) => toKeyword(item.keyword_data)) };
+	const keywords: SharedKeyword[] = (result?.items ?? []).map((item) => ({
+		...toKeyword(item.keyword_data),
+		// The competitor is the first target, our site the second.
+		...(shared ? { theirs: item.first_domain_serp_element?.rank_group ?? null, ours: item.second_domain_serp_element?.rank_group ?? null } : {}),
+	}));
+	return { total: result?.total_count ?? 0, keywords };
 }
 
 export const contentGap = (ctx: PluginContext, s: Settings, competitor: string, limit = 25) =>
@@ -129,6 +138,269 @@ export const contentGap = (ctx: PluginContext, s: Settings, competitor: string, 
 /** Keywords both domains rank for. */
 export const commonKeywords = (ctx: PluginContext, s: Settings, competitor: string, limit = 15) =>
 	intersection(ctx, s, competitor, true, limit);
+
+interface MetricsData extends KeywordData {
+	keyword_info?: { search_volume?: number | null; cpc?: number | null };
+	serp_info?: { serp_item_types?: string[] | null } | null;
+}
+
+interface RankedItem {
+	keyword_data: MetricsData;
+	ranked_serp_element?: {
+		serp_item_types?: string[] | null;
+		serp_item?: { type?: string; rank_group?: number | null; url?: string | null; etv?: number | null } | null;
+	} | null;
+}
+
+/** One record per keyword: the API lists our organic result, snippet and AI Overview citation separately. */
+export function rankedRecords(items: RankedItem[], at: string): KeywordRecord[] {
+	const records = new Map<string, KeywordRecord>();
+	for (const item of items) {
+		const data = item.keyword_data;
+		const element = item.ranked_serp_element?.serp_item;
+		const id = data.keyword.toLowerCase();
+		const record = records.get(id) ?? {
+			...toKeyword(data),
+			cpc: data.keyword_info?.cpc ?? null,
+			position: null,
+			previousPosition: null,
+			url: "",
+			traffic: null,
+			features: data.serp_info?.serp_item_types ?? item.ranked_serp_element?.serp_item_types ?? [],
+			citedIn: [] as CitedFeature[],
+			updatedAt: at,
+		};
+		records.set(id, record);
+		if (!element) continue;
+		if (element.type === "ai_overview_reference") record.citedIn.push("ai_overview");
+		else {
+			if (element.type === "featured_snippet") record.citedIn.push("featured_snippet");
+			// The organic result gives the position; a snippet only when there is no other.
+			if (element.type === "organic" || record.position === null) {
+				record.position = element.rank_group ?? record.position;
+				record.url = element.url ?? record.url;
+			}
+		}
+		record.url ||= element.url ?? "";
+		if (typeof element.etv === "number") record.traffic = (record.traffic ?? 0) + element.etv;
+	}
+	return [...records.values()].map((r) => ({ ...r, citedIn: [...new Set(r.citedIn)] }));
+}
+
+/** Every keyword the domain ranks for, most searched first. Billed per row. */
+export async function rankedKeywords(ctx: PluginContext, s: Settings, limit: number, at: string): Promise<KeywordRecord[]> {
+	if (!s.targetDomain) throw new ServiceError(SERVICE, "set the site URL in the CMS settings");
+	const result = await call<{ items?: RankedItem[] | null }>(ctx, s, "/dataforseo_labs/google/ranked_keywords/live", {
+		target: s.targetDomain,
+		...locale(s),
+		item_types: ["organic", "featured_snippet", "ai_overview_reference"],
+		limit,
+		order_by: ["keyword_data.keyword_info.search_volume,desc"],
+	});
+	return rankedRecords(result?.items ?? [], at);
+}
+
+/** Metrics for keywords we already know, such as Search Console queries. At most 700. */
+export async function keywordOverview(ctx: PluginContext, s: Settings, keywords: string[], at: string): Promise<KeywordRecord[]> {
+	const usable = keywords.filter((k) => k.length <= 80 && k.split(/\s+/).length <= 10).slice(0, 700);
+	if (!usable.length) return [];
+	const result = await call<{ items?: MetricsData[] | null }>(ctx, s, "/dataforseo_labs/google/keyword_overview/live", {
+		keywords: usable,
+		...locale(s),
+		include_serp_info: true,
+	});
+	return (result?.items ?? []).map((data) => ({
+		...toKeyword(data),
+		cpc: data.keyword_info?.cpc ?? null,
+		position: null,
+		previousPosition: null,
+		url: "",
+		traffic: null,
+		features: data.serp_info?.serp_item_types ?? [],
+		citedIn: [],
+		updatedAt: at,
+	}));
+}
+
+/** Easier keywords in the same categories as the seeds, most searched first. */
+export async function keywordIdeas(
+	ctx: PluginContext,
+	s: Settings,
+	seeds: string[],
+	{ maxDifficulty, minVolume, limit }: { maxDifficulty: number; minVolume: number; limit: number },
+): Promise<Keyword[]> {
+	const result = await call<{ items?: KeywordData[] | null }>(ctx, s, "/dataforseo_labs/google/keyword_ideas/live", {
+		keywords: seeds.slice(0, 200),
+		...locale(s),
+		limit,
+		filters: [
+			["keyword_properties.keyword_difficulty", "<", maxDifficulty],
+			"and",
+			["keyword_info.search_volume", ">=", minVolume],
+		],
+		order_by: ["keyword_info.search_volume,desc"],
+	});
+	return (result?.items ?? []).map(toKeyword);
+}
+
+/** Domains an AI answer from ChatGPT cites, with web search on. Billed per question. */
+export async function chatGptCitations(ctx: PluginContext, s: Settings, prompt: string) {
+	const result = await call<{
+		items?: { sections?: { text?: string; annotations?: { url?: string }[] | null }[] | null }[] | null;
+	}>(
+		ctx,
+		s,
+		"/ai_optimization/chat_gpt/llm_responses/live",
+		{ user_prompt: prompt.slice(0, 500), model_name: "gpt-4.1-mini", web_search: true, force_web_search: true, max_output_tokens: 600 },
+		25_000,
+	);
+	const sections = (result?.items ?? []).flatMap((item) => item.sections ?? []);
+	const domains = sections.flatMap((section) =>
+		(section.annotations ?? []).flatMap((a) => {
+			try {
+				return a.url ? [new URL(a.url).hostname.toLowerCase().replace(/^www\./, "")] : [];
+			} catch {
+				return [];
+			}
+		}),
+	);
+	return { answered: sections.some((section) => section.text), domains: [...new Set(domains)] };
+}
+
+/** The AI Overview Google shows for a question, if any, and the domains it cites. */
+export async function aiOverviewCitations(ctx: PluginContext, s: Settings, prompt: string) {
+	const result = await call<{ items?: SerpItem[] | null }>(
+		ctx,
+		s,
+		"/serp/google/organic/live/advanced",
+		{ keyword: prompt.slice(0, 700), ...locale(s), depth: 10, load_async_ai_overview: true },
+		25_000,
+	);
+	const overview = parseSerp(result?.items ?? []).aiOverview;
+	return { answered: Boolean(overview), domains: overview?.domains ?? [] };
+}
+
+/** Ranks on a 0 to 100 scale instead of the default 0 to 1000. */
+const RANK_SCALE = { rank_scale: "one_hundred" };
+
+const backlinkCall = <T>(ctx: PluginContext, s: Settings, section: string, task: object) =>
+	call<T>(ctx, s, `/backlinks/${section}/live`, task);
+
+export const backlinkSummary = (ctx: PluginContext, s: Settings) =>
+	backlinkCall<{ rank?: number; backlinks?: number; referring_domains?: number; broken_backlinks?: number }>(ctx, s, "summary", {
+		target: s.targetDomain,
+		include_subdomains: true,
+		...RANK_SCALE,
+	});
+
+export async function referringDomains(ctx: PluginContext, s: Settings, limit = 100) {
+	const result = await backlinkCall<{ items?: { domain?: string; rank?: number; backlinks?: number; first_seen?: string }[] | null }>(
+		ctx,
+		s,
+		"referring_domains",
+		{ target: s.targetDomain, limit, order_by: ["rank,desc"], ...RANK_SCALE },
+	);
+	return (result?.items ?? []).map((i) => ({
+		domain: i.domain ?? "",
+		rank: i.rank ?? 0,
+		backlinks: i.backlinks ?? 0,
+		firstSeen: i.first_seen ?? "",
+	}));
+}
+
+interface BacklinkItem {
+	url_from?: string;
+	url_to?: string;
+	domain_from?: string;
+	anchor?: string | null;
+	first_seen?: string;
+	url_to_status_code?: number | null;
+	page_from_title?: string | null;
+	domain_from_rank?: number | null;
+	text_pre?: string | null;
+	text_post?: string | null;
+}
+
+const BACKLINK_LISTS = {
+	top: { limit: 500, order_by: ["domain_from_rank,desc"] },
+	recent: { limit: 100, order_by: ["first_seen,desc"] },
+	broken: { limit: 100, filters: [["is_broken", "=", true]] },
+};
+
+/** Links from the strongest sites, the newest links, or those pointing at a failing page. */
+export async function backlinkList(ctx: PluginContext, s: Settings, list: keyof typeof BACKLINK_LISTS) {
+	const result = await backlinkCall<{ items?: BacklinkItem[] | null }>(ctx, s, "backlinks", {
+		target: s.targetDomain,
+		...RANK_SCALE,
+		mode: "as_is",
+		...BACKLINK_LISTS[list],
+	});
+	return (result?.items ?? []).map((i) => ({
+		from: i.url_from ?? "",
+		to: i.url_to ?? "",
+		domain: i.domain_from ?? "",
+		anchor: cleanText(i.anchor),
+		firstSeen: i.first_seen ?? "",
+		status: i.url_to_status_code ?? 0,
+		title: cleanText(i.page_from_title).slice(0, 200),
+		rank: i.domain_from_rank ?? null,
+		/** The words around the anchor. */
+		before: cleanText(i.text_pre).slice(-80),
+		after: cleanText(i.text_post).slice(0, 80),
+	}));
+}
+
+export async function backlinkAnchors(ctx: PluginContext, s: Settings, limit = 50) {
+	const result = await backlinkCall<{ items?: { anchor?: string | null; backlinks?: number; referring_domains?: number }[] | null }>(
+		ctx,
+		s,
+		"anchors",
+		{ target: s.targetDomain, limit, order_by: ["backlinks,desc"] },
+	);
+	return (result?.items ?? []).map((i) => ({ anchor: cleanText(i.anchor), backlinks: i.backlinks ?? 0, domains: i.referring_domains ?? 0 }));
+}
+
+export async function backlinkHistory(ctx: PluginContext, s: Settings) {
+	const from = new Date();
+	from.setUTCMonth(from.getUTCMonth() - 11, 1);
+	const result = await backlinkCall<{
+		items?: {
+			date?: string;
+			new_backlinks?: number;
+			lost_backlinks?: number;
+			new_referring_domains?: number;
+			lost_referring_domains?: number;
+		}[] | null;
+	}>(ctx, s, "timeseries_new_lost_summary", { target: s.targetDomain, date_from: from.toISOString().slice(0, 10), group_range: "month" });
+	return (result?.items ?? []).map((i) => ({
+		month: (i.date ?? "").slice(0, 7),
+		newDomains: i.new_referring_domains ?? 0,
+		lostDomains: i.lost_referring_domains ?? 0,
+		newLinks: i.new_backlinks ?? 0,
+		lostLinks: i.lost_backlinks ?? 0,
+	}));
+}
+
+/** Domains that link to at least two of the competitors and not to us. */
+export async function linkIntersect(ctx: PluginContext, s: Settings, competitors: string[], limit = 200) {
+	const targets = Object.fromEntries(competitors.map((domain, i) => [String(i + 1), domain]));
+	const result = await backlinkCall<{
+		items?: { domain_intersection?: Record<string, { target?: string; rank?: number } | null> | null }[] | null;
+	}>(ctx, s, "domain_intersection", { targets, exclude_targets: [s.targetDomain], intersection_mode: "partial", limit, ...RANK_SCALE });
+	return (result?.items ?? [])
+		.flatMap((item) => {
+			const found = Object.entries(item.domain_intersection ?? {}).filter(([, value]) => value?.target);
+			if (found.length < 2) return [];
+			return [
+				{
+					domain: found[0]![1]!.target!,
+					rank: Math.max(...found.map(([, value]) => value!.rank ?? 0)),
+					competitors: found.map(([key]) => targets[key] ?? key),
+				},
+			];
+		})
+		.sort((a, b) => b.competitors.length - a.competitors.length || b.rank - a.rank);
+}
 
 interface HistoryItem {
 	year: number;

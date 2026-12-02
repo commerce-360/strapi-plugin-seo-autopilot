@@ -1,5 +1,5 @@
 /**
- * Site health in three levels: on-page checks (local content), crawl (DataForSEO OnPage)
+ * The site audit in three levels: on-page checks (local content), crawl (DataForSEO OnPage)
  * and speed (CrUX field data, PageSpeed as fallback). Plus URL Inspection per post.
  */
 import type { PluginContext } from "emdash";
@@ -7,7 +7,7 @@ import { bodyToText } from "../lib/blocks";
 import { BODY_FIELDS, entryTitle, listPublished, SUMMARY_FIELDS, type PublishedEntry } from "../lib/content";
 import { pagePath } from "../lib/format";
 import { errorMessage, RateLimitError } from "../lib/http";
-import { bodyLinks, firstParagraph, imagesWithoutAlt, internalPath, mentions, orphans } from "../lib/links";
+import { bodyAnchors, bodyLinks, firstParagraph, imagesWithoutAlt, internalPath, isGenericAnchor, linkIdeas, mentions, orphans } from "../lib/links";
 import { loadSettings } from "../lib/settings";
 import { hashId, now, queryAll, replaceRows, store } from "../lib/store";
 import type { HealthLevel, HealthSummary, Issue, LinkNode, Settings } from "../types";
@@ -17,6 +17,7 @@ import { registerEntries } from "./register";
 
 export const healthKey = (level: HealthLevel) => `health:${level}`;
 export const LINKS_KEY = "health:links";
+export const LINK_IDEAS_KEY = "health:link-ideas";
 const CRAWL_STATE = "health:crawl-task";
 const SPEED_STATE = "health:speed-pages";
 
@@ -75,6 +76,7 @@ export function onPageChecks(pages: Inspected[], domain: string, sitemap: Set<st
 		title: entryTitle(item) || item.path,
 		collection: item.collection,
 		id: item.entry.id,
+		updatedAt: item.entry.updatedAt,
 		out: [...new Set(bodyLinks(bodies[i]).map((href) => internalPath(href, domain)).filter((p): p is string => Boolean(p)))],
 	}));
 	const orphaned = orphans(nodes);
@@ -112,6 +114,8 @@ export function onPageChecks(pages: Inspected[], domain: string, sitemap: Set<st
 		check("no_subheadings", !/^#{2,4}\s/m.test(plain));
 		check("image_alt", missingAlt > 0, `${missingAlt} image(s)`);
 		check("no_internal_links", !nodes[i]!.out.some((p) => p !== path));
+		const generic = bodyAnchors(body).filter((a) => internalPath(a.href, domain) && isGenericAnchor(a.text));
+		check("generic_anchor", generic.length > 0, generic.slice(0, 5).map((a) => `"${a.text.trim()}" → ${internalPath(a.href, domain)}`).join(", "));
 		if (keyword) {
 			check("keyword_title", !mentions(title, keyword), `"${keyword}"`);
 			check("keyword_h1", !mentions(h1, keyword), `"${keyword}"`);
@@ -119,7 +123,8 @@ export function onPageChecks(pages: Inspected[], domain: string, sitemap: Set<st
 		}
 	});
 	const score = checks ? Math.round(((checks - found.length) / checks) * 100) : 100;
-	return { found, nodes, score };
+	const texts = nodes.map((node, i) => ({ path: node.path, out: node.out, text: bodyToText(bodies[i]) }));
+	return { found, nodes, score, texts };
 }
 
 /** Paths listed in the sitemap (and its first few child sitemaps). Null when it cannot be read. */
@@ -144,10 +149,11 @@ async function sitemapPaths(ctx: PluginContext, s: Settings): Promise<Set<string
 
 export async function runOnPage(ctx: PluginContext): Promise<string> {
 	const s = await loadSettings(ctx);
-	const [{ entries, truncated }, sitemap, tracked] = await Promise.all([
+	const [{ entries, truncated }, sitemap, tracked, snapshots] = await Promise.all([
 		listPublished(ctx, s.trackedCollections),
 		sitemapPaths(ctx, s),
 		queryAll(store(ctx).tracked),
+		queryAll(store(ctx).pages),
 	]);
 	const keywords = new Map(tracked.map((row) => [row.id, row.data.keyword]));
 	const result = onPageChecks(
@@ -157,6 +163,14 @@ export async function runOnPage(ctx: PluginContext): Promise<string> {
 	);
 	await saveIssues(ctx, "onpage", result.found);
 	await ctx.kv.set(LINKS_KEY, result.nodes);
+	const published = new Set(result.nodes.map((n) => n.path));
+	// The busiest pages first, so the cap keeps the links worth most.
+	const targets = snapshots
+		.map((r) => r.data)
+		.filter((p) => p.topQuery && published.has(p.path))
+		.sort((a, b) => b.impressions - a.impressions)
+		.map((p) => ({ path: p.path, query: p.topQuery }));
+	await ctx.kv.set(LINK_IDEAS_KEY, linkIdeas(result.texts, targets));
 	const notes = [truncated && "Stopped at the page limit.", !sitemap && "The sitemap could not be read, so it was not checked."];
 	const summary: HealthSummary = {
 		updatedAt: now(),
@@ -272,7 +286,7 @@ export async function speedStep(ctx: PluginContext, force = false): Promise<stri
 	const { items } = await store(ctx).pages.query({ orderBy: { clicks: "desc" }, limit: SPEED_PAGES });
 	let urls = items.map((row) => row.data.url);
 	// Without Search Console data, fall back to the published posts.
-	if (!urls.length) urls = (await store(ctx).tracked.query({ limit: SPEED_PAGES })).items.map((r) => r.data.url);
+	if (!urls.length) urls = (await store(ctx).tracked.query({ limit: SPEED_PAGES })).items.map((r) => r.data.url).filter(Boolean);
 	if (!urls.length) return "No pages to check yet";
 	const state = (await ctx.kv.get<SpeedPages>(SPEED_STATE)) ?? {};
 	const age = (url: string) => Date.parse(state[url]?.checkedAt ?? "") || 0;

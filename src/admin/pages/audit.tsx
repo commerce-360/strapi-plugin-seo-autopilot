@@ -4,7 +4,7 @@ import { day, ISSUE_LABELS } from "../../lib/format";
 import type { HealthLevel } from "../../types";
 import type { Views } from "../../views";
 import { contentHref, useView, type Run } from "../api";
-import { ActionButton, Card, DataTable, Note, Page, Stat, TaskNote, TextLink } from "../ui";
+import { ActionButton, Card, DataTable, Note, Page, PagedTable, PageLink, Stat, TaskNote, TextLink } from "../ui";
 
 const LEVELS: { level: HealthLevel; title: string; note: string; action: string; label: string; task: "audit" | "crawl" | "speed" }[] = [
 	{ level: "onpage", title: "On-page", note: "Your published content. Free, daily.", action: "onpage_run", label: "Run", task: "audit" },
@@ -12,7 +12,7 @@ const LEVELS: { level: HealthLevel; title: string; note: string; action: string;
 	{ level: "speed", title: "Speed", note: "CrUX field data (lab run as fallback), top 20 pages by clicks, weekly. One page per click.", action: "speed_run", label: "Check next page", task: "speed" },
 ];
 
-export function Health() {
+export function Audit() {
 	const { data, error, busy, run } = useView("health");
 	return (
 		<Page data={data} error={error}>
@@ -54,6 +54,7 @@ function Content({ data, busy, run }: { data: Views["health"]; busy: string; run
 			</div>
 			<TaskNote label={`${current.title} task`} status={data.tasks[current.task]} />
 			{summary?.note && <Note>{summary.note}</Note>}
+			<InternalLinks data={data} />
 			<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
 				<Stat label="Indexed posts" value={data.inspected.indexed} />
 				<Stat label="Not indexed" value={data.inspected.notIndexed} note="Details on Performance" />
@@ -100,5 +101,58 @@ function Content({ data, busy, run }: { data: Views["health"]; busy: string; run
 				)}
 			</Card>
 		</>
+	);
+}
+
+function InternalLinks({ data: { links, issues } }: { data: Views["health"] }) {
+	const generic = issues.filter((i) => i.data.type === "generic_anchor");
+	const page = (p: Views["health"]["links"]["most"][number]) =>
+		p.collection && p.id ? <TextLink href={contentHref(p.collection, p.id)}>{p.title || p.path}</TextLink> : p.title || p.path;
+	return (
+		<Card title="Internal links">
+			<details>
+				<summary className="cursor-pointer text-sm font-medium text-kumo-default">Most linked pages ({links.most.length})</summary>
+				<div className="mt-3">
+					<DataTable
+						empty="Run the on-page check first."
+						columns={["Page", "Path", "Pages linking to it"]}
+						rows={links.most.map((p) => ({ key: p.path, cells: [page(p), p.path, p.inbound] }))}
+					/>
+				</div>
+			</details>
+			<details>
+				<summary className="cursor-pointer text-sm font-medium text-kumo-default">Orphan pages ({links.orphans.length})</summary>
+				<div className="mt-3">
+					<PagedTable
+						size={20}
+						empty="No orphan pages found."
+						columns={["Page", "Path"]}
+						rows={links.orphans.map((p) => ({ key: p.path, cells: [page(p), p.path] }))}
+					/>
+				</div>
+			</details>
+			<details>
+				<summary className="cursor-pointer text-sm font-medium text-kumo-default">Generic link text ({generic.length})</summary>
+				<div className="mt-3">
+					<PagedTable
+						size={20}
+						empty="No generic link text found."
+						columns={["Page", "Links", "Action"]}
+						rows={generic.map(({ id, data }) => ({
+							key: id,
+							cells: [
+								data.title,
+								data.detail,
+								data.collection && data.entryId ? <TextLink href={contentHref(data.collection, data.entryId)}>Edit</TextLink> : null,
+							],
+						}))}
+					/>
+				</div>
+			</details>
+			<div>
+				<PageLink page="opportunities">Pages that should link to each other</PageLink>
+			</div>
+			<Note>From the content of published posts, updated by the on-page check. Menus and templates are not counted.</Note>
+		</Card>
 	);
 }

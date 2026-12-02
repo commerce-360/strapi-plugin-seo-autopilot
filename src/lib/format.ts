@@ -8,8 +8,8 @@ export const signed = (value: number | null) => (value === null ? "—" : value 
 export const number = (value: number) => Math.round(value).toLocaleString("en-US");
 
 /** 18,250 becomes "18.3k". Below 10,000 the full number is short enough. */
-export const compact = (value: number) =>
-	Math.abs(value) < 10_000
+export const compact = (value: number, from = 10_000) =>
+	Math.abs(value) < from
 		? number(value)
 		: Math.round(value).toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 }).replace("K", "k");
 
@@ -82,6 +82,7 @@ export const ISSUE_LABELS: Record<string, string> = {
 	high_cls: "High CLS",
 	low_score: "Low performance score",
 	speed_unknown: "No speed data",
+	generic_anchor: "Generic link text",
 };
 
 export const DEFAULT_SECTIONS = 6;

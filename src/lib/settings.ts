@@ -29,6 +29,7 @@ export const TEXT_KEYS = [
 	"mailflareFrom",
 	"mailflareMailboxId",
 	"brandTerms",
+	"backlinks",
 ] as const;
 
 /** One `list()` call keeps subrequests low. */
@@ -76,6 +77,8 @@ export async function loadSettings(ctx: PluginContext): Promise<Settings> {
 		mailflareFrom: text("mailflareFrom"),
 		mailflareMailboxId: text("mailflareMailboxId"),
 		brandTerms: list(text("brandTerms")),
+		backlinks: text("backlinks") === "on",
+		keywordLimit: Math.min(1000, amount("keywordLimit") || 1000),
 	};
 }
 

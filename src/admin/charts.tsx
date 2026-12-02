@@ -5,7 +5,8 @@ import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useState, type ComponentProps } from "react";
 import { number, percent, position } from "../lib/format";
-import type { DailyTotal, MonthMetrics } from "../types";
+import { BAND_LABELS } from "../lib/keywords";
+import type { Backlinks, DailyTotal, HistoryRow, MonthMetrics } from "../types";
 import { Empty } from "./ui";
 
 echarts.use([BarChart, LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
@@ -113,6 +114,23 @@ export function TrendChart({ daily, metric, days }: {
 	);
 }
 
+/** A small monthly line along the bottom of a number box. */
+export function MonthTrend({ months, name }: { months: { month: string; value: number }[]; name: string }) {
+	if (months.length < 2) return null;
+	return (
+		<EChart
+			height={64}
+			options={{
+				tooltip: { trigger: "axis", appendToBody: true },
+				grid: { left: 0, right: 0, top: 4, bottom: 2 },
+				xAxis: { type: "category", show: false, boundaryGap: false, data: months.map((m) => m.month) },
+				yAxis: { type: "value", show: false },
+				series: [{ ...area(PALETTE[0]!), name, showSymbol: false, data: months.map((m) => m.value) }],
+			}}
+		/>
+	);
+}
+
 /** Estimated monthly organic traffic, one line per domain. */
 export function TrafficChart({ domains }: { domains: { name: string; history: MonthMetrics[] }[] }) {
 	const usable = domains.filter((d) => d.history.length > 1);
@@ -130,6 +148,52 @@ export function TrafficChart({ domains }: { domains: { name: string; history: Mo
 					name: d.name,
 					data: d.history.map((m) => [Date.parse(`${m.month}-01T00:00:00Z`), m.traffic]),
 				})),
+			}}
+		/>
+	);
+}
+
+/** Best positions darkest. */
+const BAND_COLORS = ["#1d4ed8", "#3b82f6", "#93c5fd", "#f97316", "#9ca3af"];
+
+/** Keywords per position band, one stacked bar per month. */
+export function BandsChart({ history }: { history: HistoryRow[] }) {
+	if (!history.length) return <Empty>No position history yet</Empty>;
+	return (
+		<EChart
+			options={{
+				tooltip: { trigger: "axis" },
+				legend,
+				grid,
+				xAxis: { type: "category", data: history.map((row) => row.month) },
+				yAxis: { type: "value" },
+				series: BAND_LABELS.map((name, i) => ({
+					type: "bar" as const,
+					name,
+					stack: "bands",
+					color: BAND_COLORS[i]!,
+					data: history.map((row) => row.bands[i]!),
+				})),
+			}}
+		/>
+	);
+}
+
+/** Referring domains gained and lost per month. */
+export function LinkChangeChart({ monthly }: { monthly: Backlinks["monthly"] }) {
+	if (!monthly.length) return <Empty>No monthly history yet</Empty>;
+	return (
+		<EChart
+			options={{
+				tooltip: { trigger: "axis" },
+				legend,
+				grid,
+				xAxis: { type: "category", data: monthly.map((m) => m.month) },
+				yAxis: { type: "value" },
+				series: [
+					{ type: "bar", name: "New domains", color: PALETTE[2]!, data: monthly.map((m) => m.newDomains) },
+					{ type: "bar", name: "Lost domains", color: PALETTE[1]!, data: monthly.map((m) => m.lostDomains) },
+				],
 			}}
 		/>
 	);
