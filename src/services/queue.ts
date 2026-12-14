@@ -1,11 +1,12 @@
 /**
- * The content queue: keywords waiting for a weekly slot. Each slot takes the first item and starts
- * its writer job. Nothing runs until a person chooses days.
+ * The content queue: each weekly slot starts its reserved item or an eligible automatic item.
  */
 import type { PluginContext } from "emdash";
 import { cleanText } from "../lib/blocks";
 import { errorMessage } from "../lib/http";
-import { latestSlot } from "../lib/slots";
+import { DAY_MS, isQueueSlot, lastQueueSlot, normalizeQueueSchedule, queueSchedule, queueSlotPlan, queueSlotsBetween, queueTimeZone } from "../lib/queue-schedule";
+import { normalizeTimeZone } from "../lib/queue-time-zone";
+import { currentWritingFormat, writingFormats } from "../lib/writing-formats";
 import { newId, now, store, updateKv } from "../lib/store";
 import type { ArticleFormat, ContentQueue, QueueItem } from "../types";
 import { DEFAULT_SECTIONS, MAX_SECTIONS } from "./ai-writer";
@@ -14,6 +15,8 @@ import { loadSettings } from "../lib/settings";
 import { emptyPost, patchPost, readPosts, trackDraft } from "./autopilot";
 import { enqueue, startAudit } from "./jobs";
 import { findOpportunities, loadOpportunityData } from "./opportunities";
+import { readResearchIdeas } from "./queue-research";
+import type { SaveScheduleInput } from "./queue-types";
 
 const QUEUE_KEY = "queue";
 export const MAX_QUEUED = 100;
@@ -54,15 +57,20 @@ const identity = (item: Pick<QueueItem, "keyword" | "postKey">) => item.postKey 
 export type NewItem = Pick<QueueItem, "keyword"> & Partial<Pick<QueueItem, "cluster" | "postKey" | "gain" | "intent" | "auto">>;
 
 /** Returns how many were added: repeats and anything over the limit are left out. */
-export async function addToQueue(ctx: PluginContext, items: NewItem[], first = false): Promise<number> {
+export async function addToQueue(ctx: PluginContext, items: NewItem[], first = false, refill = false): Promise<number> {
 	let added = 0;
 	await change(ctx, (queue) => {
+		const capacity = refill ? Math.min(queue.fillBelow, MAX_QUEUED) : MAX_QUEUED;
+		if (refill && (!queue.autoFill || queue.paused || !queueSchedule(queue).length)) {
+			added = 0;
+			return queue;
+		}
 		const seen = new Set(queue.items.map(identity));
 		const fresh: QueueItem[] = [];
 		for (const item of items) {
 			const keyword = cleanText(item.keyword).slice(0, 200);
 			const postKey = item.postKey ?? "";
-			if (!keyword || queue.items.length + fresh.length >= MAX_QUEUED) continue;
+			if (!keyword || queue.items.length + fresh.length >= capacity) continue;
 			const key = identity({ keyword, postKey });
 			if (seen.has(key)) continue;
 			seen.add(key);
@@ -87,27 +95,31 @@ export async function addToQueue(ctx: PluginContext, items: NewItem[], first = f
 export const removeFromQueue = (ctx: PluginContext, id: string) =>
 	change(ctx, (queue) => ({ ...queue, items: queue.items.filter((item) => item.id !== id) }));
 
-/** `by` -1 moves an item earlier, 1 later. */
-export const moveInQueue = (ctx: PluginContext, id: string, by: -1 | 1) =>
+/** Move one step or place the item at another keyword's position. */
+export const moveInQueue = (ctx: PluginContext, id: string, destination: -1 | 1 | string) =>
 	change(ctx, (queue) => {
 		const from = queue.items.findIndex((item) => item.id === id);
-		const to = from + by;
-		if (from < 0 || to < 0 || to >= queue.items.length) return queue;
+		const to = typeof destination === "string"
+			? queue.items.findIndex((item) => item.id === destination)
+			: from + destination;
+		if (from < 0 || to < 0 || to >= queue.items.length || from === to) return queue;
 		const items = [...queue.items];
-		[items[from], items[to]] = [items[to]!, items[from]!];
+		const [item] = items.splice(from, 1);
+		items.splice(to, 0, item!);
 		return { ...queue, items };
 	});
 
 /** Settings of the autopilot, each bounded. */
 export const saveAutomation = (
 	ctx: PluginContext,
-	input: { autoFill: boolean; fillBelow: number; autoPublish: boolean; holdHours: number; maxPerWeek: number; autoRefresh: boolean },
+	input: { autoFill: boolean; autoResearch?: boolean; fillBelow: number; autoPublish: boolean; holdHours: number; maxPerWeek: number; autoRefresh: boolean },
 ) => {
 	const within = (value: number, min: number, max: number, fallback: number) =>
 		Number.isFinite(value) ? Math.min(Math.max(Math.round(value), min), max) : fallback;
 	return change(ctx, (queue) => ({
 		...queue,
 		autoFill: input.autoFill,
+		autoResearch: input.autoResearch ?? queue.autoResearch ?? false,
 		fillBelow: within(input.fillBelow, 1, 10, EMPTY_QUEUE.fillBelow),
 		autoPublish: input.autoPublish,
 		holdHours: within(input.holdHours, 0, 168, EMPTY_QUEUE.holdHours),
@@ -117,21 +129,72 @@ export const saveAutomation = (
 };
 
 export const pauseQueue = (ctx: PluginContext, paused: boolean) =>
-	change(ctx, (queue) => ({ ...queue, paused, lastSlot: latestSlot(queue.days, queue.hour) ?? 0 }));
+	change(ctx, (queue) => {
+		const lastSlot = lastQueueSlot(queueSchedule(queue), Date.now(), queueTimeZone(queue));
+		return {
+			...queue, paused, lastSlot,
+			items: queue.items.map((item) => item.scheduledAt != null && item.scheduledAt <= lastSlot
+				? { ...item, scheduledAt: null } : item),
+		};
+	});
+
+export async function setQueueSlot(ctx: PluginContext, id: string, time: number | null): Promise<void> {
+	await change(ctx, (queue) => {
+		if (!queue.items.some((item) => item.id === id)) throw new Error("That item is no longer in the writing queue");
+		if (time !== null) {
+			if (time <= Math.max(Date.now(), queue.lastSlot) || !isQueueSlot(queueSchedule(queue), time, queueTimeZone(queue))) {
+				throw new Error("Choose an available future slot");
+			}
+			if (queue.items.some((item) => item.id !== id && item.scheduledAt === time)) {
+				throw new Error("That slot is already reserved");
+			}
+		}
+		return { ...queue, items: queue.items.map((item) => item.id === id ? { ...item, scheduledAt: time } : item) };
+	});
+}
 
 export async function saveSchedule(
 	ctx: PluginContext,
-	input: { days: number[]; hour: number; format: ArticleFormat; sections: number },
+	input: SaveScheduleInput,
 ): Promise<void> {
 	const days = [...new Set(input.days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))].sort();
 	const hour = Number.isInteger(input.hour) && input.hour >= 0 && input.hour <= 23 ? input.hour : EMPTY_QUEUE.hour;
+	const weeklySlots = input.weeklySlots === undefined ? undefined : normalizeQueueSchedule(input.weeklySlots);
+	const timeZone = weeklySlots === undefined ? "UTC" : normalizeTimeZone(input.timeZone);
+	const rules = weeklySlots ?? days.map((day) => ({ day, minute: hour * 60 }));
+	const scheduledDays = [...new Set(rules.map((slot) => slot.day))].sort();
 	const sections = Math.min(Math.max(Math.round(input.sections) || DEFAULT_SECTIONS, 1), MAX_SECTIONS);
 	// A slot already under way under the new times is not run: the first run is the next one.
-	await change(ctx, (queue) => ({ ...queue, days, hour, format: input.format, sections, lastSlot: latestSlot(days, hour) ?? 0 }));
+	await change(ctx, (queue) => {
+		const previous = writingFormats(queue.formats, queue.format);
+		const sameFormats = previous.length === input.formats.length && previous.every((format, index) => format === input.formats[index]);
+		const writing = {
+			sections,
+			format: input.formats[0]!,
+			formats: input.formats,
+			formatCursor: sameFormats ? (queue.formatCursor ?? 0) : 0,
+		};
+		if (input.keepSchedule) return { ...queue, ...writing };
+		const lastSlot = lastQueueSlot(rules, Date.now(), timeZone);
+		const legacyDates: Record<string, number> = weeklySlots !== undefined && queue.weeklySlots === undefined
+			? queueSlotPlan({ ...queue, paused: false }).assignments : {};
+		return {
+			...queue, ...writing, days: scheduledDays, hour: weeklySlots?.[0] ? Math.floor(weeklySlots[0].minute / 60) : hour,
+			weeklySlots,
+			scheduleTimeZone: weeklySlots === undefined ? undefined : timeZone,
+			lastSlot,
+			items: queue.items.map((item) => {
+				const date = item.scheduledAt === undefined && !item.auto ? legacyDates[item.id] : item.scheduledAt;
+				if (date == null) return item;
+				if (date > lastSlot && isQueueSlot(rules, date, timeZone)) return { ...item, scheduledAt: date };
+				return item.scheduledAt == null ? item : { ...item, scheduledAt: null };
+			}),
+		};
+	});
 }
 
 /** Start the writer job of an item already taken off the queue, and record what happened. */
-async function start(ctx: PluginContext, queue: ContentQueue, item: QueueItem): Promise<string> {
+async function start(ctx: PluginContext, queue: ContentQueue, item: QueueItem, format: ArticleFormat): Promise<string> {
 	let jobId = "";
 	let error = "";
 	try {
@@ -148,7 +211,8 @@ async function start(ctx: PluginContext, queue: ContentQueue, item: QueueItem): 
 			jobId = await enqueue(ctx, {
 				kind: "draft",
 				keyword: item.keyword,
-				format: queue.format,
+				format,
+				imagePrompts: true,
 				sections: queue.sections,
 				notes: "",
 				cluster: item.cluster.map((keyword) => ({ keyword, volume: null, difficulty: null, intent: null })),
@@ -166,11 +230,17 @@ async function start(ctx: PluginContext, queue: ContentQueue, item: QueueItem): 
 /** Start one item now, outside the schedule. */
 export async function runQueued(ctx: PluginContext, id: string): Promise<string> {
 	let taken: QueueItem | undefined;
+	let format: ArticleFormat = "article";
 	const queue = await change(ctx, (value) => {
 		taken = value.items.find((item) => item.id === id);
-		return { ...value, items: value.items.filter((item) => item.id !== id) };
+		format = currentWritingFormat(value);
+		return {
+			...value,
+			items: value.items.filter((item) => item.id !== id),
+			formatCursor: (value.formatCursor ?? 0) + Number(Boolean(taken && !taken.postKey)),
+		};
 	});
-	return taken ? start(ctx, queue, taken) : "That item is no longer queued";
+	return taken ? start(ctx, queue, taken, format) : "That item is no longer queued";
 }
 
 /** Rules whose rows the autopilot may queue: each has an estimate and a writer action. */
@@ -184,9 +254,10 @@ const REFRESH_PAUSE_MS = 60 * 86_400_000;
  */
 async function fillQueue(ctx: PluginContext, queue: ContentQueue): Promise<number> {
 	const need = queue.fillBelow - queue.items.length;
-	if (!queue.autoFill || queue.paused || !queue.days.length || need <= 0) return 0;
+	if (!queue.autoFill || queue.paused || !queueSchedule(queue).length || need <= 0) return 0;
 	const s = await loadSettings(ctx);
 	const data = await loadOpportunityData(ctx, s);
+	if (queue.autoResearch) data.ideas.push(...await readResearchIdeas(ctx, s));
 	const followed = await readPosts(ctx);
 	const covered = [
 		...data.posts.map((p) => p.data.keyword),
@@ -215,12 +286,12 @@ async function fillQueue(ctx: PluginContext, queue: ContentQueue): Promise<numbe
 		covered.push(action.keyword, ...(action.cluster ?? []));
 		if (postKey) touched.add(postKey);
 	}
-	return addToQueue(ctx, picked);
+	return picked.length ? addToQueue(ctx, picked, false, true) : 0;
 }
 
-/** The cron step: when a new slot has started, start the first item. */
+/** Try due writing slots every minute and keep opportunity filling on its 15-minute cadence. */
 export async function queueStep(ctx: PluginContext): Promise<string> {
-	const filled = await fillQueue(ctx, await readQueue(ctx)).catch((e) => {
+	const filled = new Date().getUTCMinutes() % 15 !== 0 ? 0 : await fillQueue(ctx, await readQueue(ctx)).catch((e) => {
 		ctx.log.warn("Queue fill failed", { error: errorMessage(e) });
 		return 0;
 	});
@@ -229,20 +300,43 @@ export async function queueStep(ctx: PluginContext): Promise<string> {
 }
 
 async function startDue(ctx: PluginContext): Promise<string> {
-	const due = (queue: ContentQueue) => {
-		const slot = queue.paused ? null : latestSlot(queue.days, queue.hour);
-		return slot !== null && slot > queue.lastSlot ? slot : null;
-	};
-	if (due(await readQueue(ctx)) === null) return "No slot due";
-	let taken: QueueItem | undefined;
-	// The slot is claimed and the item taken in one write, so overlapping runs start it once.
-	const queue = await change(ctx, (value) => {
-		taken = undefined;
-		const slot = due(value);
-		if (slot === null) return value;
-		if (Date.now() - slot > LATE_MS) return { ...value, lastSlot: slot };
-		taken = value.items[0];
-		return { ...value, lastSlot: slot, items: value.items.slice(1) };
-	});
-	return taken ? start(ctx, queue, taken) : "Nothing queued for this slot";
+	const time = Date.now();
+	const due = await readQueue(ctx);
+	if (due.paused || lastQueueSlot(queueSchedule(due), time, queueTimeZone(due)) <= due.lastSlot) return "No slot due";
+
+	const started: string[] = [];
+	// Bound the work of one cron invocation even when several minute-level slots are due.
+	for (let attempt = 0; attempt < 5; attempt++) {
+		let taken: QueueItem | undefined;
+		let format: ArticleFormat = "article";
+		// Claim the time and remove its item in one write, including on a compare-and-set retry.
+		const queue = await change(ctx, (value) => {
+			taken = undefined;
+			if (value.paused) return value;
+			const rules = queueSchedule(value);
+			const timeZone = queueTimeZone(value);
+			const cutoff = time - LATE_MS;
+			const latest = lastQueueSlot(rules, time, timeZone);
+			if (latest <= value.lastSlot) return value;
+			const slots = value.weeklySlots === undefined && !value.items.some((item) => item.scheduledAt != null)
+				? (latest >= cutoff ? [latest] : [])
+				: queueSlotsBetween(rules, Math.max(value.lastSlot, cutoff - 1), time, Infinity, timeZone);
+			const bySlot = new Map(value.items.filter((item) => item.scheduledAt != null).map((item) => [item.scheduledAt, item]));
+			const nextAutomatic = value.items.find((item) => item.scheduledAt === undefined);
+			const slot = nextAutomatic ? slots[0] : slots.find((candidate) => bySlot.has(candidate));
+			taken = slot === undefined ? undefined : bySlot.get(slot) ?? nextAutomatic;
+			format = currentWritingFormat(value);
+			const lastSlot = slot ?? latest;
+			return {
+				...value, lastSlot,
+				items: value.items.filter((item) => item.id !== taken?.id).map((item) =>
+					item.scheduledAt != null && item.scheduledAt <= lastSlot ? { ...item, scheduledAt: null } : item),
+				formatCursor: (value.formatCursor ?? 0) + Number(Boolean(taken && !taken.postKey)),
+			};
+		});
+		if (!taken) break;
+		started.push(await start(ctx, queue, taken, format));
+		if (queue.lastSlot >= lastQueueSlot(queueSchedule(queue), time, queueTimeZone(queue))) break;
+	}
+	return started.join(". ") || "Nothing queued for this slot";
 }

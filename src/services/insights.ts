@@ -4,7 +4,7 @@ import { MAX_COMPETITORS } from "../lib/format";
 import { loadSettings, normalizeDomain } from "../lib/settings";
 import { now } from "../lib/store";
 import type { Competitor, Overview } from "../types";
-import { commonKeywords, contentGap, rankHistory } from "./dataforseo";
+import { commonKeywords, contentGap, rankHistory } from "./treg";
 
 export const OVERVIEW_KEY = "insights:overview";
 export const COMPETITORS_KEY = "insights:competitors";

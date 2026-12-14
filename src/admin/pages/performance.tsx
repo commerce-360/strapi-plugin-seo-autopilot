@@ -1,27 +1,39 @@
-import { Badge, Button, Select, Tabs } from "@cloudflare/kumo";
+import { cost, CostLabel } from "../billing";
+import { KeywordLabel } from "../keyword-status";
+import { Badge, Button, Tabs } from "@cloudflare/kumo";
 import { Fragment, useState } from "react";
+import { hasPreviousPeriod } from "../../lib/dash";
 import { compact, day, number, pagePath, percent, position, signed } from "../../lib/format";
-import { BAND_LABELS } from "../../lib/keywords";
 import { kpis as totals } from "../../services/kpis";
-import type { PageSnapshot, TrackedPost } from "../../types";
+import type { TrackedPost } from "../../types";
 import type { Views } from "../../views";
 import { contentHref, useLiveUsers, useView, type Run } from "../api";
 import { Boxes, type Box } from "../boxes";
 import { TrafficChart, TrendChart, type Metric } from "../charts";
-import { ActionButton, BarButton, Card, Count, DataTable, Empty, Hint, Note, Page, Stat, TaskNote, TextLink, useHashTab } from "../ui";
+import { useDash } from "../range";
+import { useTableColumns } from "../table-columns";
+import { ActionButton, BarButton, Card, Count, DataTable, Empty, Hint, Note, Page, Stat, TextLink, useHashTab } from "../ui";
+import { indexErrorMessage } from "./performance-utils";
 
 const TABS = [
 	{ value: "pages", label: "Pages" },
 	{ value: "queries", label: "Queries" },
 	{ value: "conversions", label: "Conversions" },
 	{ value: "index", label: "Index status" },
-	{ value: "guidelines", label: "Learned guidelines" },
-];
+] as const;
+
+const TABLE_COLUMNS = {
+	pages: ["Page", "Clicks", "Impressions", "CTR", "Position", "Change", "Status", "Top query", "Action"],
+	queries: ["Query", "Best page", "Position", "Clicks", "CTR", "Cannibalization"],
+	conversions: ["Landing page", "Organic sessions", "Engagement rate", "Key events", "Click change"],
+	index: ["Post", "Status", "Google canonical", "Last crawl", "Action"],
+};
 
 interface Props {
 	data: Views["performance"];
 	busy: string;
 	run: Run;
+	columnControls: ReturnType<typeof useTableColumns>;
 }
 
 /** A gain is green with a plus, a loss red with a minus. */
@@ -33,30 +45,6 @@ function Delta({ diff, digits = 0, unit = "" }: { diff: number; digits?: number;
 	const exact = text(digits ? shown.toFixed(digits) : number(shown));
 	const short = digits ? exact : text(compact(shown));
 	return <span className={`font-medium ${color}`}>{short === exact ? exact : <Hint text={exact}>{short}</Hint>}</span>;
-}
-
-const RANGES: Record<string, string> = { "7": "7 days", "28": "28 days", "90": "3 months", "180": "6 months" };
-const RANGE_KEY = "seo-autopilot:range";
-
-/** The number of days the boxes cover, remembered in this browser. */
-function useRange() {
-	const [days, setDays] = useState(() => {
-		try {
-			const saved = localStorage.getItem(RANGE_KEY) ?? "";
-			return Object.hasOwn(RANGES, saved) ? Number(saved) : 28;
-		} catch {
-			return 28;
-		}
-	});
-	const choose = (value: string) => {
-		setDays(Number(value));
-		try {
-			localStorage.setItem(RANGE_KEY, value);
-		} catch {
-			// Storage can be blocked; the choice then lasts until the page is left.
-		}
-	};
-	return [days, choose] as const;
 }
 
 /** A box's change in percent, with the earlier total under it. Neither without that total. */
@@ -75,7 +63,13 @@ const compared = (current: number, previous: number) =>
 export function Performance() {
 	const { data, error, busy, run } = useView("performance");
 	const [tab, setTab] = useHashTab(TABS);
-	const [days, setDays] = useRange();
+	const pageColumns = useTableColumns(TABLE_COLUMNS.pages);
+	const queryColumns = useTableColumns(TABLE_COLUMNS.queries);
+	const conversionColumns = useTableColumns(TABLE_COLUMNS.conversions);
+	const indexColumns = useTableColumns(TABLE_COLUMNS.index);
+	const columnControls = { pages: pageColumns, queries: queryColumns, conversions: conversionColumns, index: indexColumns }[tab];
+	const [openPage, setOpenPage] = useState("");
+	const { days, compare } = useDash();
 	// Without Search Console the button refreshes the billed estimate instead.
 	const source = data?.gsc ? "sync_now" : "overview_refresh";
 	const sync = async () => {
@@ -84,42 +78,62 @@ export function Performance() {
 	};
 	return (
 		<Page
-			subtitle={data?.syncedAt ? `Search Console, synced ${day(data.syncedAt)}. Tables compare the last 28 days with the 28 before.` : undefined}
+			range
+			subtitle={data?.syncedAt ? `GSC synced ${day(data.syncedAt)}` : undefined}
 			actions={
 				data && (
-					<>
-						<Select
-							aria-label="Date range"
-							value={String(days)}
-							onValueChange={(value) => setDays(String(value))}
-							items={RANGES}
-						/>
-						<BarButton
-							title={data.gsc ? "Sync Search Console" : "Refresh estimate (billed)"}
-							loading={busy === `${source}:` || busy === "ga4_now:"}
-							disabled={Boolean(busy)}
-							onClick={() => void sync()}
-						>
-							{data.gsc ? "Sync" : "Refresh"}
-						</BarButton>
-					</>
+					<BarButton
+						title={data.gsc ? "Sync Search Console" : cost.estimate}
+						loading={busy === `${source}:` || busy === "ga4_now:"}
+						disabled={Boolean(busy)}
+						onClick={() => void sync()}
+					>
+						{data.gsc ? "Sync" : <CostLabel>Refresh</CostLabel>}
+					</BarButton>
 				)
 			}
 			data={data}
 			error={error}
 		>
 			{(data) => {
-				const props = { data, busy, run };
+				const props = { data, busy, run, columnControls };
+				const hasRows = {
+					pages: data.pages.length > 0,
+					queries: data.queries.length > 0,
+					conversions: data.pages.some((page) => page.ga4),
+					index: data.gsc && data.posts.length > 0,
+				}[tab];
+				const selected = tab === "pages" ? data.pages.find((page) => page.path === openPage) : undefined;
 				return (
 					<>
-						<TaskNote label="Search Console sync" status={data.tasks.sync} />
-						<Analytics data={data} days={days} />
-						<Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} tabs={[...TABS]} />
-						{tab === "pages" && <Pages {...props} />}
-						{tab === "queries" && <Queries {...props} />}
-						{tab === "conversions" && <Conversions {...props} />}
-						{tab === "index" && <IndexStatus {...props} />}
-						{tab === "guidelines" && <Guidelines {...props} />}
+						<Analytics data={data} days={days} compare={compare} />
+						<Card>
+							<div className="flex min-w-0 items-center justify-between gap-2">
+								<Tabs
+									className="w-fit min-w-0"
+									value={tab}
+									onValueChange={(value) => {
+										setTab(value);
+										setOpenPage("");
+									}}
+									tabs={[...TABS]}
+								/>
+								{hasRows && columnControls.menu && <div className="shrink-0">{columnControls.menu}</div>}
+							</div>
+							{tab === "pages" && <Pages {...props} open={openPage} setOpen={setOpenPage} />}
+							{tab === "queries" && <Queries {...props} />}
+							{tab === "conversions" && <Conversions {...props} />}
+							{tab === "index" && <IndexStatus {...props} />}
+						</Card>
+						{selected && (
+							<Card title={`Queries for ${selected.path}`}>
+								<DataTable
+									empty="Google reports no queries for this page."
+									columns={["Query", "Clicks", "Impressions", "Position"]}
+									rows={selected.queries.map((q) => ({ key: q.query, cells: [<KeywordLabel keyword={q.query} />, number(q.clicks), number(q.impressions), position(q.position)] }))}
+								/>
+							</Card>
+						)}
 					</>
 				);
 			}}
@@ -140,10 +154,12 @@ function LiveUsers({ users, error }: ReturnType<typeof useLiveUsers>) {
 }
 
 /** The number boxes in their default order. A box without a source of data is left out. */
-function numberBoxes(data: Views["performance"], days: number, live: ReturnType<typeof useLiveUsers>): Box[] {
+function numberBoxes(data: Views["performance"], days: number, compare: boolean, live: ReturnType<typeof useLiveUsers>): Box[] {
 	const { views, domain } = data;
 	const kpis = totals(data.daily, days);
 	const latest = domain?.history.at(-1);
+	const canCompare = compare && hasPreviousPeriod(data.daily, days);
+	const compareViews = compare && hasPreviousPeriod(views ?? [], days);
 	const boxes: Box[] = [];
 	const add = (id: string, node: Box["node"]) => boxes.push({ id, node });
 	if (data.ga4) {
@@ -163,28 +179,28 @@ function numberBoxes(data: Views["performance"], days: number, live: ReturnType<
 				<Stat
 					label="Page views"
 					value={views ? <Count value={current} /> : "—"}
-					{...(views ? compared(current, sum(2 * days - 1, days)) : { note: "Click Sync to load" })}
+					{...(compareViews ? compared(current, sum(2 * days - 1, days)) : views ? {} : { note: "Click Sync to load" })}
 					side={<LiveUsers {...live} />}
-					chart={views && <TrendChart daily={views} metric="views" days={days} />}
+					chart={views && <TrendChart daily={views} metric="views" days={days} compare={compareViews} />}
 				/>
 			),
 		});
 	}
 	if (kpis) {
 		const { current, previous } = kpis;
-		const trend = (metric: Metric) => <TrendChart daily={data.daily} metric={metric} days={days} />;
-		add("clicks", <Stat label="Clicks" value={<Count value={current.clicks} />} {...compared(current.clicks, previous.clicks)} chart={trend("clicks")} />);
+		const trend = (metric: Metric) => <TrendChart daily={data.daily} metric={metric} days={days} compare={canCompare} />;
+		add("clicks", <Stat label="Clicks" value={<Count value={current.clicks} />} {...(canCompare && compared(current.clicks, previous.clicks))} chart={trend("clicks")} />);
 		add(
 			"impressions",
-			<Stat label="Impressions" value={<Count value={current.impressions} />} {...compared(current.impressions, previous.impressions)} chart={trend("impressions")} />,
+			<Stat label="Impressions" value={<Count value={current.impressions} />} {...(canCompare && compared(current.impressions, previous.impressions))} chart={trend("impressions")} />,
 		);
 		add(
 			"ctr",
 			<Stat
 				label="CTR"
 				value={percent(current.ctr)}
-				change={previous.ctr > 0 && <Delta diff={(current.ctr - previous.ctr) * 100} digits={1} unit=" pts" />}
-				note={`Previous: ${percent(previous.ctr)}`}
+				change={canCompare && previous.ctr > 0 && <Delta diff={(current.ctr - previous.ctr) * 100} digits={1} unit=" pts" />}
+				note={canCompare ? `Previous: ${percent(previous.ctr)}` : undefined}
 				chart={trend("ctr")}
 			/>,
 		);
@@ -194,8 +210,8 @@ function numberBoxes(data: Views["performance"], days: number, live: ReturnType<
 				label="Average position"
 				value={position(current.position)}
 				// Places gained: a smaller position is better.
-				change={current.position > 0 && previous.position > 0 && <Delta diff={previous.position - current.position} digits={1} />}
-				note={`Previous: ${position(previous.position)}`}
+				change={canCompare && current.position > 0 && previous.position > 0 && <Delta diff={previous.position - current.position} digits={1} />}
+				note={canCompare ? `Previous: ${position(previous.position)}` : undefined}
 				chart={trend("position")}
 			/>,
 		);
@@ -205,37 +221,17 @@ function numberBoxes(data: Views["performance"], days: number, live: ReturnType<
 			<Stat
 				label="Organic traffic / month (estimate)"
 				value={<Count value={latest.traffic} />}
-				note={data.gsc ? "Click Sync for real data" : "DataForSEO. Connect Search Console for real data."}
+				note={data.gsc ? "Click Sync for real data" : "Treg estimate. Connect Search Console for measured data."}
 			/>,
 		);
 		add("keywords", <Stat label="Organic keywords" value={<Count value={latest.keywords} />} />);
 		add("value", <Stat label="Estimated value" value={<Count value={latest.value} prefix="$" />} />);
 	}
-	if (data.bands.some((count) => count > 0)) {
-		add(
-			"queries",
-			<Stat
-				label="Queries by position"
-				value={
-					<span className="flex flex-col gap-1 text-sm font-normal">
-						{data.bands.map((count, i) => (
-							<span key={BAND_LABELS[i]} className="flex justify-between gap-4">
-								<span className="text-kumo-subtle">{BAND_LABELS[i]}</span>
-								<span className="font-semibold">
-									<Count value={count} />
-								</span>
-							</span>
-						))}
-					</span>
-				}
-			/>,
-		);
-	}
 	return boxes;
 }
 
-function Analytics({ data, days }: { data: Views["performance"]; days: number }) {
-	const boxes = numberBoxes(data, days, useLiveUsers(data.ga4));
+function Analytics({ data, days, compare }: { data: Views["performance"]; days: number; compare: boolean }) {
+	const boxes = numberBoxes(data, days, compare, useLiveUsers(data.ga4));
 	return (
 		<>
 			{boxes.length ? <Boxes boxes={boxes} /> : <Note>No numbers yet. Connect your data in Settings, then sync.</Note>}
@@ -251,115 +247,102 @@ function Analytics({ data, days }: { data: Views["performance"]; days: number })
 const noData = (gsc: boolean) =>
 	gsc ? "No data yet. Click Sync." : "Connect Search Console in Settings to see this.";
 
-function Pages({ data: { pages, posts, gsc }, busy, run }: Props) {
-	const [open, setOpen] = useState("");
+function Pages({ data: { pages, posts, gsc }, busy, run, open, setOpen, columnControls }: Props & { open: string; setOpen: (path: string) => void }) {
 	const byPath = new Map(posts.map((p) => [pagePath(p.data.url), p]));
-	const selected: PageSnapshot | undefined = pages.find((p) => p.path === open);
 	return (
-		<>
-			<Card>
-				<DataTable
-					empty={noData(gsc)}
-					columns={["Page", "Clicks", "Impressions", "CTR", "Position", "Change", "Status", "Top query", "Action"]}
-					rows={pages.map((page) => {
-						const post = byPath.get(page.path);
-						return {
-							key: page.path,
-							cells: [
-								<TextLink href={page.url}>{page.path}</TextLink>,
-								number(page.clicks),
-								number(page.impressions),
-								percent(page.ctr),
-								position(page.position),
-								page.change === null ? "—" : `${signed(page.change)}%`,
-								<Badge variant={page.status === "Decaying" ? "error" : page.status === "Rising" ? "success" : "secondary"}>{page.status}</Badge>,
-								page.topQuery || "—",
-								<div className="flex gap-2">
-									<Button size="sm" variant="secondary" onClick={() => setOpen(open === page.path ? "" : page.path)}>
-										{open === page.path ? "Hide" : "Queries"}
-									</Button>
-									{post?.data.keyword && page.status === "Decaying" && (
-										<ActionButton id="audit" value={post.id} busy={busy} run={run}>Refresh audit</ActionButton>
-									)}
-								</div>,
-							],
-						};
-					})}
-				/>
-			</Card>
-			{selected && (
-				<Card title={`Queries for ${selected.path}`}>
-					<DataTable
-						empty="Google reports no queries for this page."
-						columns={["Query", "Clicks", "Impressions", "Position"]}
-						rows={selected.queries.map((q) => ({ key: q.query, cells: [q.query, number(q.clicks), number(q.impressions), position(q.position)] }))}
-					/>
-				</Card>
-			)}
-		</>
-	);
-}
-
-function Queries({ data: { queries, gsc } }: Props) {
-	return (
-		<Card>
-			<DataTable
-				empty={noData(gsc)}
-				columns={["Query", "Best page", "Position", "Clicks", "CTR", "Cannibalization"]}
-				rows={queries.map((q) => ({
-					key: q.query,
+		<DataTable
+			empty={noData(gsc)}
+			columns={TABLE_COLUMNS.pages}
+			columnControls={columnControls}
+			rows={pages.map((page) => {
+				const post = byPath.get(page.path);
+				return {
+					key: page.path,
 					cells: [
-						q.query,
-						q.bestPath,
-						position(q.position),
-						number(q.clicks),
-						percent(q.ctr),
-						q.competing.length ? (
-							<div className="flex flex-col gap-1">
-								<Badge variant="error">Split</Badge>
-								<Note>Also {q.competing.join(", ")}</Note>
-							</div>
-						) : "—",
+						<TextLink href={page.url}>{page.path}</TextLink>,
+						number(page.clicks),
+						number(page.impressions),
+						percent(page.ctr),
+						position(page.position),
+						page.change === null ? "—" : `${signed(page.change)}%`,
+						<Badge variant={page.status === "Decaying" ? "error" : page.status === "Rising" ? "success" : "secondary"}>{page.status}</Badge>,
+						page.topQuery || "—",
+						<div className="flex gap-2">
+							<Button size="sm" variant="secondary" onClick={() => setOpen(open === page.path ? "" : page.path)}>
+								{open === page.path ? "Hide" : "Queries"}
+							</Button>
+							{post?.data.keyword && page.status === "Decaying" && (
+								<ActionButton id="audit" value={post.id} busy={busy} run={run}>Refresh audit</ActionButton>
+							)}
+						</div>,
 					],
-				}))}
-			/>
-		</Card>
+				};
+			})}
+		/>
 	);
 }
 
-function Conversions({ data: { pages, ga4 } }: Props) {
+function Queries({ data: { queries, gsc }, columnControls }: Props) {
+	return (
+		<DataTable
+			empty={noData(gsc)}
+			columns={TABLE_COLUMNS.queries}
+			columnControls={columnControls}
+			rows={queries.map((q) => ({
+				key: q.query,
+				cells: [
+					<KeywordLabel keyword={q.query} />,
+					q.bestPath,
+					position(q.position),
+					number(q.clicks),
+					percent(q.ctr),
+					q.competing.length ? (
+						<div className="flex flex-col gap-1">
+							<Badge variant="error">Split</Badge>
+							<Note>Also {q.competing.join(", ")}</Note>
+						</div>
+					) : "—",
+				],
+			}))}
+		/>
+	);
+}
+
+function Conversions({ data: { pages, ga4 }, columnControls }: Props) {
 	const rows = pages.filter((p) => p.ga4).sort((a, b) => b.ga4!.keyEvents - a.ga4!.keyEvents || b.ga4!.sessions - a.ga4!.sessions);
 	return (
-		<Card>
+		<>
 			<DataTable
 				empty={ga4 ? "No GA4 data yet. Click Sync." : "Optional: add a GA4 property ID in Settings."}
-				columns={["Landing page", "Organic sessions", "Engagement rate", "Key events", "Click change"]}
+				columns={TABLE_COLUMNS.conversions}
+				columnControls={columnControls}
 				rows={rows.map((p) => ({
 					key: p.path,
 					cells: [p.path, number(p.ga4!.sessions), percent(p.ga4!.engagementRate), number(p.ga4!.keyEvents), p.change === null ? "—" : `${signed(p.change)}%`],
 				}))}
 			/>
 			<Note>Sorted by key events: refresh work on the pages at the top is worth the most.</Note>
-		</Card>
+		</>
 	);
 }
 
-function IndexStatus({ data: { posts, gsc }, busy, run }: Props) {
+function IndexStatus({ data: { posts, gsc }, busy, run, columnControls }: Props) {
 	// Problems first, then not yet inspected.
 	const order = (post: TrackedPost) => (post.index ? (post.index.indexed ? 2 : 0) : 1);
 	const sorted = [...posts].sort((a, b) => order(a.data) - order(b.data));
 	if (!gsc) return <Empty>Connect Search Console in Settings to inspect URLs.</Empty>;
 	return (
-		<Card>
+		<>
 			<DataTable
 				empty="No published posts yet."
-				columns={["Post", "Status", "Google canonical", "Last crawl", "Action"]}
+				columns={TABLE_COLUMNS.index}
+				columnControls={columnControls}
 				rows={sorted.map(({ id, data }) => ({
 					key: id,
 					cells: [
 						<Fragment>
 							<TextLink href={contentHref(data.collection, data.entryId)}>{data.title}</TextLink>
-							{data.lastError && !data.index && <Note>{data.lastError}</Note>}
+							{data.lastError && !data.index && <Note>{indexErrorMessage(data.lastError)}</Note>}
 						</Fragment>,
 						data.index ? <Badge variant={data.index.indexed ? "success" : "error"}>{data.index.coverage}</Badge> : "Not checked",
 						!data.index?.googleCanonical ? "—" : pagePath(data.index.googleCanonical) === pagePath(data.url) ? "This page" : data.index.googleCanonical,
@@ -369,22 +352,6 @@ function IndexStatus({ data: { posts, gsc }, busy, run }: Props) {
 				}))}
 			/>
 			<Note>Runs on publish and weekly, up to 50 URLs a day.</Note>
-		</Card>
-	);
-}
-
-function Guidelines({ data: { guidelines }, busy, run }: Props) {
-	return (
-		<Card title={`Learned content guidelines (${guidelines.length})`}>
-			<DataTable
-				empty="None yet."
-				columns={["Guideline", "Action"]}
-				rows={guidelines.map(({ id, data }) => ({
-					key: id,
-					cells: [data.text, <ActionButton id="delete_guideline" value={id} busy={busy} run={run}>Remove</ActionButton>],
-				}))}
-			/>
-			<Note>Added by refresh audits and used in later drafts. Remove any that look wrong.</Note>
-		</Card>
+		</>
 	);
 }

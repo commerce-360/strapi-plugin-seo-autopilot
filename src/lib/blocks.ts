@@ -1,5 +1,6 @@
 /** Conversion between the model's block format, Portable Text and Markdown. */
 import type { DraftBlock, PageOutline } from "../types";
+import { imageMarker } from "./draft-image-markers";
 
 export type BodyFormat = "portableText" | "text";
 
@@ -123,6 +124,8 @@ export function toPortableText(blocks: DraftBlock[]): Record<string, unknown>[] 
 				return [ptBlock(block.text, `h${block.level}`)];
 			case "paragraph":
 				return [ptBlock(block.text, "normal")];
+			case "image-placeholder":
+				return [ptBlock(imageMarker(block), "normal")];
 			// EmDash has no built-in callout type; a blockquote loads in every editor.
 			case "callout":
 				return [ptBlock(block.text, "blockquote")];
@@ -142,6 +145,8 @@ export function toMarkdown(blocks: DraftBlock[]): string {
 					return `${"#".repeat(block.level)} ${block.text}`;
 				case "paragraph":
 					return block.text;
+			case "image-placeholder":
+				return imageMarker(block);
 				case "callout":
 					return `> **Note:** ${block.text}`;
 				case "list":

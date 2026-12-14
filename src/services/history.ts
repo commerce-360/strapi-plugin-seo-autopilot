@@ -1,4 +1,4 @@
-/** Monthly keyword counts per position band, from DataForSEO's past months and our own snapshots. */
+/** Monthly keyword counts per position band, from Treg's past months and our own snapshots. */
 import type { PluginContext } from "emdash";
 import { updateKv } from "../lib/store";
 import type { HistoryRow, MonthMetrics } from "../types";
@@ -27,7 +27,7 @@ export async function saveHistory(ctx: PluginContext, source: HistoryRow["source
 	});
 }
 
-export const dfsRows = (history: MonthMetrics[]): HistoryRow[] =>
+export const tregHistoryRows = (history: MonthMetrics[]): HistoryRow[] =>
 	history.map((m) => ({
 		month: m.month,
 		source: "dfs",

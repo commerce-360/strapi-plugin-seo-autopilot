@@ -1,10 +1,10 @@
 import type { PluginContext } from "emdash";
 import type { Settings } from "../types";
+import { IMAGE_GENERATION_KEY, readImageSettings } from "./image-providers";
 import { isProvider, JSON_MODES, PROVIDERS, type JsonMode } from "./providers";
+import { readSettingsValues } from "./settings-values";
 
 export const SECRET_KEYS = [
-	"dataforseoLogin",
-	"dataforseoPassword",
 	"tregToken",
 	"llmApiKey",
 	"gscServiceAccount",
@@ -13,7 +13,6 @@ export const SECRET_KEYS = [
 ] as const;
 
 export const TEXT_KEYS = [
-	"dataforseoVia",
 	"llmProvider",
 	"llmBaseUrl",
 	"llmJsonMode",
@@ -32,9 +31,20 @@ export const TEXT_KEYS = [
 	"backlinks",
 ] as const;
 
-/** One `list()` call keeps subrequests low. */
+const SETTINGS_KEYS = [
+	...SECRET_KEYS,
+	...TEXT_KEYS,
+	IMAGE_GENERATION_KEY,
+	"locationCode",
+	"budgetUsd",
+	"budgetTokens",
+	"digestDay",
+	"keywordLimit",
+] as const;
+
+/** Read current settings, including on installations with retired credentials. */
 export async function loadSettings(ctx: PluginContext): Promise<Settings> {
-	const stored = new Map((await ctx.settings.list()).map((entry) => [entry.key, entry.value]));
+	const stored = await readSettingsValues(ctx, SETTINGS_KEYS);
 	const text = (key: string, fallback = "") => {
 		const value = stored.get(key);
 		return typeof value === "string" && value.trim() ? value.trim() : fallback;
@@ -44,16 +54,15 @@ export async function loadSettings(ctx: PluginContext): Promise<Settings> {
 	const preset = PROVIDERS[provider];
 	const jsonMode = text("llmJsonMode");
 	const model = text("llmModel", preset.model);
+	const llmBaseUrl = preset.baseUrl || text("llmBaseUrl").replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
 	const list = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
 	const amount = (key: string) => Math.max(0, Number(stored.get(key)) || 0);
 	const day = stored.get("digestDay");
 	return {
-		dataforseoVia: text("dataforseoVia") === "treg" ? "treg" : "direct",
+		...readImageSettings(stored.get(IMAGE_GENERATION_KEY), { llmProvider: provider, llmBaseUrl }),
 		tregToken: text("tregToken"),
-		dataforseoLogin: text("dataforseoLogin"),
-		dataforseoPassword: text("dataforseoPassword"),
 		llmProvider: provider,
-		llmBaseUrl: preset.baseUrl || text("llmBaseUrl").replace(/\/+$/, "").replace(/\/chat\/completions$/, ""),
+		llmBaseUrl,
 		llmJsonMode: Object.hasOwn(JSON_MODES, jsonMode) ? (jsonMode as JsonMode) : "schema",
 		llmModel: model,
 		llmApiKey: text("llmApiKey"),

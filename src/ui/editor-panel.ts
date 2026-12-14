@@ -7,18 +7,24 @@ import type { Block, BlockResponse, EditorDraftPatchOperation, EditorDraftSnapsh
 import type { PluginContext } from "emdash";
 import { appendBlocks, bodyToText, hasHeading, insertLink } from "../lib/blocks";
 import { BODY_FIELDS, entryPath, getEntry, SUMMARY_FIELDS } from "../lib/content";
+import { readImageMarkers } from "../lib/draft-image-markers";
+import type { DraftImage, DraftImagePlaceholder, DraftImageSearch, TregImageSearchCache } from "../lib/draft-image-types";
 import { isLowCtr, number, pagePath, percent, position } from "../lib/format";
 import { errorMessage } from "../lib/http";
 import { bodyLinks, coverage, internalPath } from "../lib/links";
+import { replaceDraftImage } from "../lib/replace-draft-image";
 import { loadSettings } from "../lib/settings";
 import { now, store } from "../lib/store";
-import { competitorUrls, pageOutlines, serp } from "../services/dataforseo";
+import { competitorUrls, pageOutlines, searchTregImages, serp } from "../services/treg";
+import { getCommonsImage, searchCommonsImages } from "../services/commons-images";
+import { generateDraftImage, imageGenerationReady } from "../services/image-generation";
 import { rewriteTitles, suggestLinks, type LinkSuggestion, type Rewrite } from "../services/editor";
 import { LINKS_KEY } from "../services/health";
 import { analyzePost } from "../services/learning-loop";
 import { pageId } from "../services/sync";
 import type { LinkNode, PageOutline, PageSnapshot, Proposal, Serp } from "../types";
 import { banner, clip, context } from "./blocks";
+import { draftImageControls } from "./draft-images";
 
 export interface PanelInput {
 	type: string;
@@ -204,13 +210,14 @@ export async function editorPanel(
 	const db = store(ctx);
 	const cacheKey = `competitors:${postKey}`;
 	const suggestKey = `suggestions:${postKey}`;
-	const [competitors, proposal, tracked, suggestions, saved, schema] = await Promise.all([
+	const [competitors, proposal, tracked, suggestions, saved, schema, imageSettings] = await Promise.all([
 		ctx.kv.get<Competitors>(cacheKey),
 		db.proposals.get(postKey),
 		db.tracked.get(postKey),
 		ctx.kv.get<Suggestions>(suggestKey),
 		getEntry(ctx, entry.collection, entry.id),
 		ctx.schema!.getCollection(entry.collection),
+		loadSettings(ctx),
 	]);
 	const path = tracked ? pagePath(tracked.url) : entryPath(schema ?? { slug: entry.collection, urlPattern: null }, saved);
 	const { draft } = input;
@@ -224,7 +231,11 @@ export async function editorPanel(
 		suggestions: suggestions ?? {},
 		body: bodyToText(bodyValue),
 	};
-	const view = (extra: Partial<BlockResponse> = {}): BlockResponse => ({ blocks: render(state), ...extra });
+	const canGenerate = imageGenerationReady(imageSettings);
+	const view = (extra: Partial<BlockResponse> = {}, search?: DraftImageSearch): BlockResponse => ({
+		blocks: [...draftImageControls(state.body, canGenerate, search), ...render(state)],
+		...extra,
+	});
 	const toast = (type: "success" | "error" | "info", message: string) => view({ toast: { type, message } });
 	const keep = async (next: Suggestions) => {
 		state.suggestions = next;
@@ -253,6 +264,46 @@ export async function editorPanel(
 		const { body, summary, title } = fields;
 		const titleText = String((title && draft.fields[title.slug]) ?? "");
 		const description = String((summary && draft.fields[summary.slug]) ?? "");
+		const applyImage = (marker: DraftImagePlaceholder, image: DraftImage) => {
+			if (!body) return toast("info", "This entry has no body field");
+			const next = replaceDraftImage(draft.fields[body.slug], marker, image);
+			if (next === null) return toast("info", "The placeholder must be on its own line in the draft");
+			state.body = bodyToText(next);
+			return view({ patch: { type: "editor-draft-patch", operations: [{ op: "set", field: body.slug, value: next }] } });
+		};
+
+		if (input.action_id?.startsWith("search_image_")) {
+			const id = input.action_id.slice("search_image_".length);
+			if (!body || !readImageMarkers(state.body).some((marker) => marker.id === id)) return toast("info", "That image placeholder is no longer in the draft");
+			const query = String(input.values?.image_query ?? "").trim().slice(0, 200);
+			if (!query) return toast("info", "Enter an image search");
+			if (input.values?.image_search_provider === "treg") {
+				const images = await searchTregImages(ctx, imageSettings, query);
+				const token = crypto.randomUUID();
+				await ctx.kv.set(`treg-image-search:${postKey}:${id}`, { token, expiresAt: Date.now() + 30 * 60_000, images } satisfies TregImageSearchCache);
+				return view({}, { id, query, provider: "treg", images: images.map((image, index) => ({ id: `${token}:${index}`, image })) });
+			}
+			const images = await searchCommonsImages(ctx, query);
+			return view({}, { id, query, provider: "commons", images: images.map((image) => ({ id: String(image.pageId), image })) });
+		}
+		if (input.action_id === "insert_draft_image") {
+			const [id, provider, imageId, index] = String(input.value ?? "").split(":");
+			const marker = readImageMarkers(state.body).find((item) => item.id === id);
+			if (!body || !marker || !imageId) return toast("info", "That image placeholder is no longer in the draft");
+			if (provider === "treg") {
+				const cached = await ctx.kv.get<TregImageSearchCache>(`treg-image-search:${postKey}:${id}`);
+				const image = cached?.token === imageId && cached.expiresAt > Date.now() ? cached.images[Number(index)] : undefined;
+				return image ? applyImage(marker, image) : toast("info", "This image search expired. Search again to use an image.");
+			}
+			const image = provider === "commons" ? await getCommonsImage(ctx, imageId) : undefined;
+			return image ? applyImage(marker, image) : toast("info", "That image is no longer available with a supported license");
+		}
+		if (input.action_id === "generate_draft_image") {
+			const marker = readImageMarkers(state.body).find((item) => item.id === input.value);
+			if (!body || !marker) return toast("info", "That image placeholder is no longer in the draft");
+			const { mediaId, url } = await generateDraftImage(ctx, imageSettings, postKey, marker.id, marker.text);
+			return applyImage(marker, { src: url, mediaId, title: marker.text });
+		}
 
 		if (input.action_id === "rewrite") {
 			const rewrites = await rewriteTitles(ctx, await loadSettings(ctx), {

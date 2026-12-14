@@ -5,6 +5,8 @@ export default defineConfig({
 	format: "esm",
 	dts: false,
 	platform: "neutral",
-	// Everything from node_modules is provided by the site.
+	inputOptions: { resolve: { mainFields: ["module", "main"] } },
+	inlineOnly: ["@date-fns/tz", /^@dnd-kit\//],
+	// The site provides React and the shared admin packages.
 	external: [/^emdash/, /^@emdash-cms\//, /^@cloudflare\/kumo/, /^@phosphor-icons\//, /^echarts/, /^react/],
 });

@@ -1,46 +1,79 @@
-import { Badge, Button, Input, InputArea, Select } from "@cloudflare/kumo";
+import { cost, CostLabel } from "../billing";
+import { Badge, Button, Checkbox, Input, InputArea, Select } from "@cloudflare/kumo";
+import { ArrowLeftIcon, PencilSimpleIcon, PlusIcon } from "@phosphor-icons/react";
+import { LinkButton } from "@cloudflare/kumo";
 import { useEffect, useState, type FormEvent } from "react";
 import { DEFAULT_SECTIONS, estimateDraft, number } from "../../lib/format";
+import { ARTICLE_FORMATS } from "../../lib/writing-formats";
 import type { JobSummary, Views } from "../../views";
-import { clearPrefill, contentHref, peekPrefill, useView, type Run } from "../api";
+import { clearPrefill, contentHref, goTo, pageHref, peekPrefill, useView, type Run } from "../api";
+import { visit } from "../navigation";
+import { refreshHref, writerJobPage, writerStatus } from "./writer-utils";
+import { WriterWorkspace } from "./writer-workspace";
 import { ActionButton, Card, DataTable, Note, Page, PageLink, Stat, TextLink } from "../ui";
 
-export const FORMATS = { article: "Article", "how-to": "How-to guide", comparison: "Comparison", list: "List" };
 export const LENGTHS = { "4": "Short (~1,000 words)", "6": "Medium (~1,500 words)", "8": "Long (~2,000 words)" };
 
 function progress(job: JobSummary): string {
+	if (job.status === "brief_ready") return "Brief ready for review";
 	if (job.error) return job.error;
 	if (job.result) return job.result;
-	if (job.step === "write") return `Writing section ${(job.section ?? 0) + 1} of ${job.brief?.outline.length}`;
-	return { serp: "Reading search results", pages: "Reading competitor pages", brief: "Writing the brief", save: "Saving draft", analyze: "Analyzing gaps" }[job.step];
+	return writerStatus(job);
+}
+
+export function WriterJob() {
+	return <Writer />;
 }
 
 export function Writer() {
-	const { data, error, busy, run } = useView("writer");
+	const { data, error, busy, run } = useView("writer", 10_000);
+	const jobId = new URLSearchParams(window.location.search).get("job");
+	const [form, setForm] = useState<"article" | "refresh" | null>(() => {
+		const prefill = peekPrefill();
+		return prefill ? (prefill.refresh ? "refresh" : "article") : null;
+	});
+
 	return (
-		<Page subtitle="Drafts are saved, never published. Jobs run one step per minute. Check any [source needed] mark before publishing." data={data} error={error}>
-			{(data) => (
+		<Page
+			data={data}
+			error={error}
+			actions={jobId ? (
+				<LinkButton size="sm" variant="secondary" icon={ArrowLeftIcon} href={pageHref("content#writing")} onClick={visit}>Back to writing queue</LinkButton>
+			) : (
 				<>
-					<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-						<Stat
-							label="DataForSEO spend this month"
-							value={`$${(data.spend.microUsd / 1_000_000).toFixed(2)}`}
-							note={data.budgetUsd ? `Cap $${data.budgetUsd}` : "No cap"}
-						/>
-						<Stat
-							label="LLM tokens this month"
-							value={number(data.spend.tokens)}
-							note={data.budgetTokens ? `Cap ${number(data.budgetTokens)}` : "No cap"}
-						/>
-					</div>
-					{!data.hasProfile && (
-						<Note>
-							Drafts do not know your audience and products yet. <PageLink page="setup#analyze">Analyze your site</PageLink>
-						</Note>
-					)}
-					<ArticleForm busy={busy} run={run} />
-					<RefreshForm posts={data.posts} busy={busy} run={run} />
-					<Jobs jobs={data.jobs} busy={busy} run={run} />
+					<Button size="sm" icon={PlusIcon} variant="secondary" aria-expanded={form === "article"} aria-controls="writer-article-form" onClick={() => setForm(form === "article" ? null : "article")}>New article</Button>
+					{data?.posts.length ? <Button size="sm" icon={PencilSimpleIcon} variant="secondary" aria-expanded={form === "refresh"} aria-controls="writer-refresh-form" onClick={() => setForm(form === "refresh" ? null : "refresh")}>Edit existing article</Button> : null}
+				</>
+			)}
+		>
+			{(data) => jobId ? <WriterWorkspace key={jobId} jobId={jobId} data={data} busy={busy} run={run} /> : (
+				<>
+					<div id="writer-article-form" hidden={form !== "article"}><ArticleForm busy={busy} run={run} /></div>
+					<div id="writer-refresh-form" hidden={form !== "refresh"}><RefreshForm posts={data.posts} busy={busy} run={run} /></div>
+					<details className="writer-disclosure rounded-lg border border-kumo-line p-4">
+						<summary className="cursor-pointer font-medium">Usage and job history</summary>
+						<div className="sa-stack mt-4">
+							<Note>Jobs run one step per minute. Check any [source needed] mark before publishing.</Note>
+							<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+								<Stat
+									label="Treg spend this month"
+									value={`$${(data.spend.microUsd / 1_000_000).toFixed(2)}`}
+									note={data.budgetUsd ? `Cap $${data.budgetUsd}` : "No cap"}
+								/>
+								<Stat
+									label="LLM tokens this month"
+									value={number(data.spend.tokens)}
+									note={data.budgetTokens ? `Cap ${number(data.budgetTokens)}` : "No cap"}
+								/>
+							</div>
+							{!data.hasProfile && (
+								<Note>
+									Drafts do not know your audience and products yet. <PageLink page="setup#analyze">Analyze your site</PageLink>
+								</Note>
+							)}
+							<Jobs jobs={data.jobs} busy={busy} run={run} />
+						</div>
+					</details>
 				</>
 			)}
 		</Page>
@@ -61,11 +94,14 @@ function ArticleForm({ busy, run }: { busy: string; run: Run }) {
 	const [format, setFormat] = useState("article");
 	const [sections, setSections] = useState(String(DEFAULT_SECTIONS));
 	const [notes, setNotes] = useState("");
+	const [holdBrief, setHoldBrief] = useState(false);
+	const [imagePrompts, setImagePrompts] = useState(false);
 	const estimate = estimateDraft(Number(sections));
 	const submit = async (event: FormEvent) => {
 		event.preventDefault();
-		const result = await run("writer_start", { values: { keyword, format, sections, notes, cluster: cluster.join("\n") } });
+		const result = await run("writer_start", { values: { keyword, format, sections, notes, holdBrief, imagePrompts, cluster: cluster.join("\n") } });
 		if (result?.type === "success") {
+			if (result.jobId) goTo(writerJobPage(result.jobId));
 			setKeyword("");
 			setCluster([]);
 		}
@@ -84,7 +120,7 @@ function ArticleForm({ busy, run }: { busy: string; run: Run }) {
 					</div>
 				)}
 				<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-					<Select label="Format" className="w-full" value={format} onValueChange={(v) => setFormat(String(v))} items={FORMATS} />
+					<Select label="Format" className="w-full" value={format} onValueChange={(v) => setFormat(String(v))} items={ARTICLE_FORMATS} />
 					<Select label="Length" className="w-full" value={sections} onValueChange={(v) => setSections(String(v))} items={LENGTHS} />
 				</div>
 				<InputArea
@@ -93,12 +129,14 @@ function ArticleForm({ busy, run }: { busy: string; run: Run }) {
 					value={notes}
 					onChange={(e) => setNotes(e.target.value)}
 				/>
+				<label className="flex items-center gap-2"><Checkbox checked={holdBrief} onCheckedChange={(checked) => setHoldBrief(checked === true)} /> Review brief first</label>
+				<label className="flex items-center gap-2"><Checkbox checked={imagePrompts} onCheckedChange={(checked) => setImagePrompts(checked === true)} /> Add image placeholders</label>
 				<Note>
-					Estimated cost: about ${estimate.usd.toFixed(3)} DataForSEO and {number(estimate.tokens)} LLM tokens. Keyword ideas are on <PageLink page="keywords#research">Keywords</PageLink>.
+					Estimated cost: about ${estimate.usd.toFixed(3)} Treg and {number(estimate.tokens)} LLM tokens. Keyword ideas are on <PageLink page="research#research">Keywords</PageLink>.
 				</Note>
 				<div>
 					<Button type="submit" variant="primary" loading={busy === "writer_start:"} disabled={Boolean(busy)}>
-						Write draft
+						{holdBrief ? "Research topic" : "Write draft"}
 					</Button>
 				</div>
 			</form>
@@ -123,7 +161,9 @@ function RefreshForm({ posts, busy, run }: { posts: Views["writer"]["posts"]; bu
 	};
 	const submit = (event: FormEvent) => {
 		event.preventDefault();
-		void run("audit", { value: post, values: { keyword } });
+		void run("audit", { value: post, values: { keyword } }).then((result) => {
+			if (result?.jobId) goTo(writerJobPage(result.jobId));
+		});
 	};
 	return (
 		<Card title="Refresh a post">
@@ -140,8 +180,8 @@ function RefreshForm({ posts, busy, run }: { posts: Views["writer"]["posts"]; bu
 				</div>
 				<Note>Compares the post with the current search results and proposes changes. Open the post to review them.</Note>
 				<div>
-					<Button type="submit" variant="primary" loading={busy === `audit:${post}`} disabled={Boolean(busy) || !post || !keyword.trim()}>
-						Queue refresh audit (billed)
+					<Button title={cost.job} type="submit" variant="primary" loading={busy === `audit:${post}`} disabled={Boolean(busy) || !post || !keyword.trim()}>
+						<CostLabel>Queue refresh audit</CostLabel>
 					</Button>
 				</div>
 			</form>
@@ -166,6 +206,8 @@ function Jobs({ jobs, busy, run }: { jobs: Views["writer"]["jobs"]; busy: string
 						progress(data),
 						data.draft ? (
 							<TextLink href={contentHref(data.draft.collection, data.draft.id)}>Open draft</TextLink>
+						) : data.status === "done" && refreshHref(data) ? (
+							<TextLink href={refreshHref(data)!}>Review changes</TextLink>
 						) : data.status === "failed" ? (
 							<ActionButton id="retry_job" value={id} busy={busy} run={run}>Retry</ActionButton>
 						) : data.status === "queued" ? (

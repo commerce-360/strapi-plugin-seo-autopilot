@@ -7,6 +7,7 @@ import { runTask } from "./services/scheduler";
 import { ensureSchedules } from "./services/schedules";
 import { postInfo, register } from "./services/register";
 import { editorPanel, type PanelInput } from "./ui/editor-panel";
+import { postChecklist } from "./ui/post-checklist";
 
 const definition: PluginDefinition = {
 	id: meta.ID,
@@ -50,6 +51,7 @@ const definition: PluginDefinition = {
 	routes: {
 		view: { permission: "plugins:manage", handler: async (ctx) => view(ctx, ctx.input) },
 		action: { permission: "plugins:manage", handler: async (ctx) => action(ctx, ctx.input) },
+		"post-checklist": { permission: "content:edit_any", handler: async (ctx) => postChecklist(ctx, ctx.input) },
 		// Runs billed API calls, so it needs edit rights on any entry.
 		"editor-panel": {
 			permission: "content:edit_any",

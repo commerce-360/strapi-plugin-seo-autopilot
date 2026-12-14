@@ -4,28 +4,33 @@
 import type { PluginContext } from "emdash";
 import { errorMessage } from "./lib/http";
 import { loadSettings, SECRET_KEYS, TEXT_KEYS } from "./lib/settings";
-import { store } from "./lib/store";
-import { isViewName, loadView, SUGGESTED_KEY } from "./loaders";
+import { store, updateKv } from "./lib/store";
+import { writingFormats } from "./lib/writing-formats";
+import { COMPETITOR_RANKS_KEY, isViewName, loadView, SUGGESTED_KEY } from "./loaders";
 import { DEFAULT_SECTIONS, MAX_SECTIONS } from "./services/ai-writer";
 import { refreshBacklinks } from "./services/backlinks";
-import { competitorDomains } from "./services/dataforseo";
+import { flagMention, refreshMentions, suggestReply } from "./services/mentions";
+import { competitorDomains, domainRanks } from "./services/treg";
 import { runDigest } from "./services/digest";
 import { crawlStep, inspectStep, runOnPage, speedStep } from "./services/health";
 import { listCompetitors, refreshOverview, removeCompetitor, saveCompetitor } from "./services/insights";
+import { saveImageGenerationSettings } from "./services/image-generation";
 import { enqueue, runNextStep, startAudit } from "./services/jobs";
+import { startKeywordDraft } from "./services/keyword-writer";
 import { refreshKeywords, scoreKeywords } from "./services/keywords";
 import { deleteList, readLists, removeFromList, saveToList, trackKeywords } from "./services/lists";
 import { getProfile, learnSite, rateCompetitors, rateKeywords, readScores, saveProfile } from "./services/profile";
 import { addPrompts, checkPrompts, editPrompt, generatePrompts, removePrompt } from "./services/prompts";
 import { publishNow } from "./services/publish";
-import { addToQueue, moveInQueue, pauseQueue, removeFromQueue, runQueued, saveAutomation, saveSchedule, type NewItem } from "./services/queue";
+import { addToQueue, moveInQueue, pauseQueue, readQueue, removeFromQueue, runQueued, saveAutomation, saveSchedule, setQueueSlot, type NewItem } from "./services/queue";
 import { checkRanks } from "./services/ranks";
 import { refreshVisibility, runResearch } from "./services/research";
 import { ensureSchedules } from "./services/schedules";
 import { exitSetup, finishSetup, passStep } from "./services/setup";
+import { fetchSetupKeywordMetrics } from "./services/setup-keywords";
 import { checkSetup, type Check } from "./services/setup-check";
 import { syncAnalytics, syncSearchConsole } from "./services/sync";
-import type { ArticleFormat, Keyword } from "./types";
+import type { Keyword } from "./types";
 import type { Views } from "./views";
 
 interface ActionInput {
@@ -34,15 +39,16 @@ interface ActionInput {
 	values: Record<string, unknown>;
 }
 
-const FORMATS: ArticleFormat[] = ["article", "how-to", "comparison", "list"];
-
 export interface ActionResult {
+	jobId?: string;
 	type: "success" | "error" | "info";
 	message: string;
 	/** Competitor to show after the action. */
 	domain?: string;
 	/** Results of the setup check. */
 	checks?: Check[];
+	/** A drafted summary and reply for a mention. */
+	reply?: { summary: string; reply: string };
 }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -51,9 +57,12 @@ const record = (value: unknown): Record<string, unknown> =>
 export async function view(ctx: PluginContext, input: unknown) {
 	const name = String(record(input).name ?? "");
 	if (!isViewName(name)) throw new Error("Unknown view");
+	const { cursor, researchId } = record(input);
+	if (name === "researchHistory") return loadView(ctx, name, typeof cursor === "string" ? cursor : undefined);
+	if (name === "savedResearch") return loadView(ctx, name, typeof researchId === "string" ? researchId : undefined);
 	// The top bar asks on every page, next to the page's own view.
-	if (name !== "nav") await ensureSchedules(ctx);
-	return loadView(ctx, name);
+	if (name !== "nav" && name !== "keywordStatus") await ensureSchedules(ctx);
+	return loadView(ctx, name, name === "writer" ? text(record(input).job, 80) : undefined);
 }
 
 /** Returns true when the stored AI key was removed because it belongs to another endpoint. */
@@ -108,8 +117,26 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 		}
 		case "check_setup":
 			return { ...done("Setup checked", "info"), checks: await checkSetup(ctx, value) };
+		case "save_image_generation":
+			await saveImageGenerationSettings(ctx, values);
+			return done("Image generation settings saved");
 		case "digest_send":
 			return done(await runDigest(ctx, true), "info");
+
+		case "mentions_refresh":
+			return done(await refreshMentions(ctx), "info");
+		case "mention_flag": {
+			// Several flags may change together: `read`, `saved`, `ignored` as "1" or "0".
+			const change = Object.fromEntries(
+				(["read", "saved", "ignored"] as const).flatMap((key) => (values[key] === undefined ? [] : [[key, values[key] === "1"]])),
+			);
+			await flagMention(ctx, value, change);
+			return done("Saved");
+		}
+		case "mention_reply": {
+			const { summary, reply } = await suggestReply(ctx, value);
+			return { ...done("Reply drafted", "info"), reply: { summary, reply } };
+		}
 
 		case "overview_refresh":
 			await refreshOverview(ctx);
@@ -150,8 +177,8 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 			// The suggestion may be about another query than the post's own keyword.
 			const keyword = text(values.keyword) || found.keyword;
 			if (!keyword || !found.entryId) return done("Set a keyword for this post first", "info");
-			await startAudit(ctx, value, { ...found, keyword });
-			return done("Refresh audit queued. Progress is on the Writer page.");
+			const jobId = await startAudit(ctx, value, { ...found, keyword });
+			return { ...done("Refresh audit queued. Progress is on the Writer page."), jobId };
 		}
 		case "delete_guideline":
 			await db.guidelines.delete(value);
@@ -164,10 +191,16 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 		case "speed_run":
 			return done(await speedStep(ctx, true), "info");
 
+		case "writer_keyword": {
+			const keyword = text(values.keyword);
+			if (!keyword) return done("Enter a target keyword", "error");
+			const cluster = Array.isArray(values.cluster) ? values.cluster.slice(0, 12).map((term) => text(term)) : [];
+			return { ...done("Writer job ready to view"), jobId: await startKeywordDraft(ctx, keyword, cluster) };
+		}
 		case "writer_start": {
 			const keyword = text(values.keyword);
 			if (!keyword) return done("Enter a target keyword", "info");
-			const format = FORMATS.find((f) => f === values.format) ?? "article";
+			const [format] = writingFormats([values.format]);
 			const sections = Math.min(Number(values.sections) || DEFAULT_SECTIONS, MAX_SECTIONS);
 			const notes = text(values.notes, 1000);
 			const cluster: Keyword[] = text(values.cluster, 2000)
@@ -176,20 +209,33 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 				.filter(Boolean)
 				.slice(0, 12)
 				.map((k) => ({ keyword: k, volume: null, difficulty: null, intent: null }));
-			await enqueue(ctx, { kind: "draft", keyword, format, sections, notes, cluster });
-			return done("Draft job queued");
+			const jobId = await enqueue(ctx, { kind: "draft", keyword, format, sections, notes, cluster, holdBrief: values.holdBrief === true, imagePrompts: values.imagePrompts === true });
+			return { ...done("Draft job queued"), jobId };
+		}
+		case "writer_resume": {
+			const current = await db.jobs.getVersioned(value);
+			if (!current || current.value.status !== "brief_ready" || !current.value.brief) return done("This brief is no longer waiting for review", "info");
+			const job = current.value;
+			const intent = text(values.intent, 1000) || current.value.brief.intent;
+			const applied = await db.jobs.compareAndSet(value, current.revision, {
+				...job,
+				brief: { ...current.value.brief, intent },
+				status: "queued",
+				holdBrief: false,
+			});
+			return done(applied.applied ? "Draft writing queued" : "This brief was already changed", applied.applied ? "success" : "info");
 		}
 		case "writer_step":
 			return done(await runNextStep(ctx), "info");
 		case "retry_job": {
 			const job = await db.jobs.get(value);
-			if (job) await db.jobs.put(value, { ...job, status: "queued", attempts: 0, error: "", lockedUntil: 0, updatedAt: new Date().toISOString() });
+			if (job) await db.jobs.put(value, { ...job, status: "queued", attempts: 0, error: "", processing: false, lockedUntil: 0, updatedAt: new Date().toISOString() });
 			return done("Job queued again");
 		}
 		case "cancel_job": {
 			const job = await db.jobs.get(value);
 			// A paused job is locked too, but it is not running.
-			if (job && job.lockedUntil > Date.now() && !job.error) return done("A step is running. Try again shortly.", "info");
+			if (job && job.lockedUntil > Date.now() && (job.processing || !job.error)) return done("A step is running. Try again shortly.", "info");
 			await db.jobs.delete(value);
 			return done("Job cancelled");
 		}
@@ -222,6 +268,14 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 			);
 			return done(`Found ${suggested.length} domain(s)${unrated}`);
 		}
+		case "competitor_ranks": {
+			const { competitors, suggested } = (await loadView(ctx, "competitors")) as Views["competitors"];
+			const targets = [...competitors, ...suggested].map(({ domain }) => domain);
+			if (!targets.length) return done("Add or suggest a competitor first", "info");
+			const ranks = await domainRanks(ctx, await loadSettings(ctx), targets);
+			await updateKv<Record<string, number>>(ctx, COMPETITOR_RANKS_KEY, {}, (stored) => ({ ...stored, ...ranks }));
+			return done(`Updated domain rank for ${Object.keys(ranks).length} competitor(s)`);
+		}
 		case "competitor_remove":
 			await removeCompetitor(ctx, value);
 			return done("Competitor removed");
@@ -246,6 +300,13 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 			return done(await scoreKeywords(ctx));
 		case "keywords_rate":
 			return done(`Scored ${await rateKeywords(ctx, text(values.keywords, 20_000).split("\n"))} keyword(s)`);
+		case "setup_keyword_metrics": {
+			const [{ suggestions }, settings] = await Promise.all([
+				loadView(ctx, "setup") as Promise<Views["setup"]>,
+				loadSettings(ctx),
+			]);
+			return done(await fetchSetupKeywordMetrics(ctx, settings, suggestions));
+		}
 		case "profile_save":
 			await saveProfile(ctx, values);
 			return done("Profile saved");
@@ -326,15 +387,22 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 			await saveSchedule(ctx, {
 				days: text(values.days).split(",").filter(Boolean).map(Number),
 				hour: Number(values.hour),
-				format: FORMATS.find((f) => f === values.format) ?? "article",
+				weeklySlots: values.weeklySlots,
+				timeZone: values.timeZone,
+				keepSchedule: values.keepSchedule === true,
+				formats: writingFormats(values.formats ?? [values.format]),
 				sections: Number(values.sections),
 			});
 			await ensureSchedules(ctx);
 			return done("Schedule saved");
+		case "queue_assign_slot":
+			await setQueueSlot(ctx, value, values.time === null ? null : Number(values.time));
+			return done(values.time === null ? "Returned to the writing queue" : "Writing time saved");
 		case "queue_automation": {
 			const on = (key: string) => values[key] === true || values[key] === "true";
 			await saveAutomation(ctx, {
 				autoFill: on("autoFill"),
+				autoResearch: values.autoResearch === undefined ? undefined : on("autoResearch"),
 				fillBelow: Number(values.fillBelow),
 				autoPublish: on("autoPublish"),
 				holdHours: Number(values.holdHours),
@@ -350,13 +418,16 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 			await pauseQueue(ctx, value === "on");
 			return done(value === "on" ? "Queue paused" : "Queue resumed");
 		case "queue_move":
-			await moveInQueue(ctx, value, Number(values.by) < 0 ? -1 : 1);
+			await moveInQueue(ctx, value, text(values.targetId) || (Number(values.by) < 0 ? -1 : 1));
 			return done("Order saved");
 		case "queue_remove":
 			await removeFromQueue(ctx, value);
 			return done("Removed from the queue");
-		case "queue_run":
-			return done(await runQueued(ctx, value), "info");
+		case "queue_run": {
+			const message = await runQueued(ctx, value);
+			const item = (await readQueue(ctx)).sent.find(({ id }) => id === value);
+			return { ...done(message, "info"), jobId: item?.jobId || undefined };
+		}
 
 		case "prompts_generate":
 			return done(await generatePrompts(ctx));

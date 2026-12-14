@@ -17,7 +17,7 @@ export function countBands(positions: (number | null)[]): Bands {
 	return bands;
 }
 
-/** One keyword we rank for, from Search Console and DataForSEO together. */
+/** One keyword we rank for, from Search Console and Treg together. */
 export interface KeywordRow {
 	keyword: string;
 	intent: string | null;
@@ -27,10 +27,10 @@ export interface KeywordRow {
 	position: number;
 	/** Places gained. Positive is better. Null without an earlier position. */
 	change: number | null;
-	/** Search Console, last 28 days. Null for keywords only DataForSEO reports. */
+	/** Search Console, last 28 days. Null for keywords only Treg reports. */
 	clicks: number | null;
 	impressions: number | null;
-	/** DataForSEO monthly estimate. */
+	/** Treg monthly estimate. */
 	traffic: number | null;
 	/** Path of our ranking page. */
 	path: string;
@@ -51,7 +51,7 @@ export const isBranded = (keyword: string, brandTerms: string[]) => {
 };
 
 /**
- * Search Console wins where both report a keyword: position, clicks and page are real. DataForSEO
+ * Search Console wins where both report a keyword: position, clicks and page are real. Treg
  * adds volume, difficulty, intent and result features, and the keywords Search Console leaves out.
  */
 export function mergeKeywords(queries: QuerySnapshot[], records: KeywordRecord[], brandTerms: string[]): KeywordRow[] {
@@ -104,7 +104,7 @@ export function mergeKeywords(queries: QuerySnapshot[], records: KeywordRecord[]
 
 export interface PageTotal {
 	path: string;
-	/** Search Console clicks, else the DataForSEO estimate. */
+	/** Search Console clicks, else the Treg estimate. */
 	visits: number;
 	estimated: boolean;
 	keywords: number;

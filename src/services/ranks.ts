@@ -1,11 +1,11 @@
-/** Daily SERP position for opted-in keywords, through the DataForSEO Standard queue. */
+/** Daily SERP position for opted-in keywords, through the Treg Standard queue. */
 import type { PluginContext } from "emdash";
 import { pagePath } from "../lib/format";
 import { errorMessage, RateLimitError } from "../lib/http";
 import { loadSettings } from "../lib/settings";
 import { now, store } from "../lib/store";
 import type { RankPoint, Serp, Settings, TrackedPost } from "../types";
-import { hasDataForSeo, postSerpTasks, readySerpTasks, serpTask } from "./dataforseo";
+import { hasTregToken, postSerpTasks, serpTask } from "./treg";
 
 const DAY = 86_400_000;
 /** Depth of the SERP checked. A post below this counts as unranked. Higher costs more. */
@@ -14,7 +14,7 @@ const UNRANKED = DEPTH + 1;
 const BATCH = 50;
 /** Tasks collected per run, to stay inside the time limit. */
 const COLLECT = 5;
-/** Tasks asked for per run when there is no ready list (Treg). */
+/** Tasks polled through Treg per run. */
 const ASK = 10;
 /** A task still not ready after this long is given up and posted again. */
 const STALE_MS = DAY;
@@ -54,16 +54,13 @@ async function collect(ctx: PluginContext, s: Settings): Promise<number> {
 	const { tracked } = store(ctx);
 	const { items } = await tracked.query({ where: { taskId: { gt: "" } }, limit: 100 });
 	if (!items.length) return 0;
-	const ready = s.dataforseoVia === "treg" ? null : await readySerpTasks(ctx, s);
-	// Without a ready list the oldest tasks, the likeliest to be done, are asked for first.
-	if (!ready) items.sort((a, b) => (a.data.taskPostedAt ?? "").localeCompare(b.data.taskPostedAt ?? ""));
+	// Treg polls tasks individually, so ask for the oldest ones first.
+	items.sort((a, b) => (a.data.taskPostedAt ?? "").localeCompare(b.data.taskPostedAt ?? ""));
 	let collected = 0;
 	let asked = 0;
 	for (const { id, data } of items) {
-		if (collected >= COLLECT || (!ready && asked >= ASK)) break;
+		if (collected >= COLLECT || asked >= ASK) break;
 		const stale = Date.now() - Date.parse(data.taskPostedAt ?? "") > STALE_MS;
-		// A task leaves the ready list once fetched, so an old one is asked for directly.
-		if (ready && !ready.has(data.taskId!) && !stale) continue;
 		asked++;
 		try {
 			const results = await serpTask(ctx, s, data.taskId!);
@@ -107,7 +104,7 @@ async function post(ctx: PluginContext, s: Settings, minAgeHours: number): Promi
 
 export async function checkRanks(ctx: PluginContext, { minAgeHours = 22 } = {}): Promise<string> {
 	const s = await loadSettings(ctx);
-	if (!s.targetDomain || !hasDataForSeo(s)) return "Add DataForSEO credentials, and a site URL in the CMS settings";
+	if (!s.targetDomain || !hasTregToken(s)) return "Add a Treg token and a site URL in the CMS settings";
 	const collected = await collect(ctx, s);
 	const posted = await post(ctx, s, minAgeHours);
 	return `Collected ${collected} rank check(s), queued ${posted}`;

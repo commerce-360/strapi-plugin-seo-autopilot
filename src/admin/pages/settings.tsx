@@ -1,14 +1,19 @@
 import { Badge, Banner, Button, Input, Loader, Select } from "@cloudflare/kumo";
-import { CheckIcon, WarningIcon } from "@phosphor-icons/react";
+import { CaretRightIcon, ChartLineUpIcon, EnvelopeSimpleIcon, GoogleLogoIcon, WarningIcon, WrenchIcon, type Icon } from "@phosphor-icons/react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { Views } from "../../views";
+import { canReuseTextKey, IMAGE_PROVIDERS, imageEndpoint, imageProvider } from "../../lib/image-providers";
 import { useView, type Run } from "../api";
 import { JSON_MODES, PROVIDERS, type Provider } from "../../lib/providers";
 import type { Check } from "../../services/setup-check";
 import type { TaskName } from "../../services/schedules";
 import { number } from "../../lib/format";
-import { Bar, Card, DataTable, Note } from "../ui";
-import { API_KEY_HELP, HELP } from "./help";
+import { Pill } from "../kit";
+import { WebsiteProfile } from "../profile";
+import { Bar, Card, DataTable, Note, PageShortcut } from "../ui";
+import { API_KEY_HELP, HELP, HELP_STYLES, Item, SECRETS_NOTE } from "./help";
+import { SettingsIntegration, SETTINGS_INTEGRATION_STYLES } from "./settings-integration";
+import { SETTINGS_NAV_STYLES } from "./settings-nav";
 
 type Data = Views["settings"];
 type Values = Record<string, string>;
@@ -16,74 +21,224 @@ type Values = Record<string, string>;
 export function Settings() {
 	const { data, error, busy, run } = useView("settings");
 	const { active, open } = useSection();
+	const [editing, setEditing] = useState(false);
 	const ready = data && readiness(data);
+	// The Website tab shows summary cards; its form opens in place of the first card.
+	const shown = active === "Website" && !editing ? "none" : active;
+	const go = (tab: PageTitle) => {
+		setEditing(false);
+		open(tab);
+	};
 	return (
 		<div className="seo-page">
-			<style>{LAYOUT}</style>
+			<style>{LAYOUT + SETTINGS_NAV_STYLES + SETTINGS_INTEGRATION_STYLES + HELP_STYLES}</style>
 			<Bar />
 			<div className="seo-settings-body">
 				{ready && (
-					<nav className="seo-settings-menu" aria-label="Settings sections">
-						{PAGES.map((title) => (
-							<MenuItem
-								key={title}
-								title={title}
-								ready={isSection(title) ? ready[title] : undefined}
-								current={active === title}
-								onClick={() => open(title)}
+					<nav className="seo-tabs" aria-label="Settings sections">
+						{TABS.map((tab) => (
+							<TabItem
+								key={tab}
+								title={tab}
+								ready={SECTIONS.filter((section) => TAB_OF[section] === tab).every((section) => ready[section])}
+								current={active === tab}
+								onClick={() => go(tab)}
 							/>
 						))}
+						<div className="seo-settings-setup mt-auto grid pt-4">
+							<PageShortcut page="setup" icon={WrenchIcon}>Run setup again</PageShortcut>
+						</div>
 					</nav>
 				)}
 				<div className="seo-scroll seo-settings-scroll">
-					<div className="seo-settings-content">
-						{error && <Banner variant="error">{error}</Banner>}
-						{!data && !error && <Loader aria-label="Loading" />}
-						{data && ready && (
-							<>
-								<Sections data={data} ready={ready} busy={busy} run={run} active={active} />
-								{isSection(active) && <Note>Secrets are encrypted and never shown again. Leave one empty to keep it.</Note>}
-								{/* Hidden, not removed, so check results survive a visit to another page. */}
-								<div className={active === "Setup check" ? "" : "hidden"}>
-									<SetupCheck busy={busy} run={run} />
+				<div className="seo-settings-content">
+					{error && <Banner variant="error">{error}</Banner>}
+					{!data && !error && <Loader aria-label="Loading" />}
+					{data && ready && (
+						<>
+							<div className="sa-stack">
+								<Sections data={data} ready={ready} busy={busy} run={run} active={shown} />
+								{active === "Website" && (
+									<>
+										{!editing && <WebsiteCard data={data} onEdit={() => setEditing(true)} />}
+										<IntegrationsCard data={data} onOpen={() => go("Integrations")} />
+										<TrackingCard data={data} onOpen={() => go("Tracking")} onSite={() => setEditing(true)} />
+										<AiCard data={data} onOpen={() => go("AI Settings")} />
+										<WebsiteProfile />
+									</>
+								)}
+								{/* Hidden, not removed, so check results survive a visit to another tab. */}
+								<div hidden={active !== "Website"}>
+									<Panel title="Setup check" note="Tests every saved connection.">
+										<SetupCheck busy={busy} run={run} />
+									</Panel>
 								</div>
 								{/* Mounted only while shown: the rows are requested on each visit. */}
-								{active === "Activity log" && <ActivityLog />}
-							</>
-						)}
-					</div>
+								{active === "Website" && (
+									<Panel title="Activity log" note="What the background jobs did last.">
+										<ActivityLog />
+									</Panel>
+								)}
+							</div>
+							<Note>{SECRETS_NOTE}</Note>
+						</>
+					)}
+				</div>
 				</div>
 			</div>
 		</div>
 	);
 }
 
-const SECTIONS = ["Site", "DataForSEO", "AI Provider", "Google", "Budget", "Digest"] as const;
-type SectionTitle = (typeof SECTIONS)[number];
-const PAGES = [...SECTIONS, "Setup check", "Activity log"] as const;
-type PageTitle = (typeof PAGES)[number];
+const COUNTRIES: Record<number, string> = { 2840: "United States", 2826: "United Kingdom", 2704: "Vietnam", 2036: "Australia", 2124: "Canada", 2276: "Germany", 2250: "France", 2392: "Japan", 2356: "India" };
 
-const isSection = (title: PageTitle): title is SectionTitle => (SECTIONS as readonly string[]).includes(title);
+/** One label and value, optionally a link into the tab that edits it. */
+function Line({ label, children, onClick }: { label: string; children: ReactNode; onClick?: () => void }) {
+	const body = (
+		<>
+			<span className="sa-muted">{label}</span>
+			<span className="seo-line-value">{children}</span>
+			{onClick && <CaretRightIcon size={14} />}
+		</>
+	);
+	return onClick ? (
+		<button type="button" className="seo-line" onClick={onClick}>{body}</button>
+	) : (
+		<div className="seo-line">{body}</div>
+	);
+}
+
+function Card2({ title, note, action, children }: { title: string; note: string; action?: ReactNode; children: ReactNode }) {
+	return (
+		<section className="sa-card">
+			<header>
+				<h2>{title}</h2>
+				{action}
+			</header>
+			<span className="sa-muted" style={{ marginTop: -8 }}>{note}</span>
+			<div className="seo-lines">{children}</div>
+		</section>
+	);
+}
+
+function WebsiteCard({ data: { values }, onEdit }: { data: Data; onEdit: () => void }) {
+	return (
+		<Card2 title="Website settings" note="Basic information about your website" action={<Button size="sm" variant="secondary" onClick={onEdit}>Edit</Button>}>
+			<Line label="Website URL">{values.targetDomain ? <a className="text-kumo-link" href={`https://${values.targetDomain}`} target="_blank" rel="noreferrer">https://{values.targetDomain}</a> : "—"}</Line>
+			<Line label="Default country">{COUNTRIES[values.locationCode] ?? `Location ${values.locationCode}`}</Line>
+			<Line label="Language">{values.languageCode || "—"}</Line>
+			<Line label="Default search engine">Google</Line>
+			<Line label="Tracked collections">{values.trackedCollections.join(", ") || "—"}</Line>
+			<Line label="Brand terms">{values.brandTerms.join(", ") || "—"}</Line>
+			<Line label="Collection for AI drafts">{values.draftCollection || "—"}</Line>
+		</Card2>
+	);
+}
+
+function IntegrationsCard({ data: { values, saved }, onOpen }: { data: Data; onOpen: () => void }) {
+	const rows: [string, string, boolean][] = [
+		["Google Search Console", "Clicks, impressions, index status", saved.gscServiceAccount && Boolean(values.gscSiteUrl)],
+		["Google Analytics 4", "Page views and live users", saved.gscServiceAccount && Boolean(values.ga4PropertyId)],
+		["Treg", "Keywords, competitors, AI answers", saved.tregToken],
+		["PageSpeed / CrUX", "Core Web Vitals", saved.pagespeedKey],
+		["Weekly digest (Mailflare)", "Optional email report", saved.mailflareKey && Boolean(values.digestTo && values.mailflareUrl)],
+	];
+	return (
+		<Card2 title="Integrations" note="Connect your data sources" action={<button type="button" className="sa-link" onClick={onOpen}>Manage all →</button>}>
+			{rows.map(([name, note, on]) => (
+				<div key={name} className="seo-line">
+					<span>
+						<strong>{name}</strong>
+						<br />
+						<span className="sa-muted">{note}</span>
+					</span>
+					<span className="seo-line-value" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+						<Pill tone={on ? "green" : "gray"}>{on ? "Connected" : "Not connected"}</Pill>
+						<Button size="sm" variant="secondary" onClick={onOpen}>{on ? "Manage" : "Connect"}</Button>
+					</span>
+				</div>
+			))}
+		</Card2>
+	);
+}
+
+function TrackingCard({ data: { values }, onOpen, onSite }: { data: Data; onOpen: () => void; onSite: () => void }) {
+	return (
+		<Card2 title="Tracking settings" note="Choose what to track and how">
+			<Line label="Tracked collections" onClick={onSite}>{values.trackedCollections.join(", ") || "—"}</Line>
+			<Line label="Target country" onClick={onSite}>{COUNTRIES[values.locationCode] ?? `Location ${values.locationCode}`}</Line>
+			<Line label="Search engine">Google</Line>
+			<Line label="Keywords per refresh" onClick={onOpen}>{number(values.keywordLimit)}</Line>
+			<Line label="Monthly Treg cap" onClick={onOpen}>{values.budgetUsd ? `$${values.budgetUsd}` : "No cap"}</Line>
+			<Line label="Monthly AI token cap" onClick={onOpen}>{values.budgetTokens ? number(values.budgetTokens) : "No cap"}</Line>
+		</Card2>
+	);
+}
+
+function AiCard({ data: { values, saved }, onOpen }: { data: Data; onOpen: () => void }) {
+	return (
+		<Card2 title="AI settings" note="The model behind briefs and analyses" action={<button type="button" className="sa-link" onClick={onOpen}>Manage →</button>}>
+			<Line label="Provider">{PROVIDERS[values.llmProvider]?.label ?? values.llmProvider}</Line>
+			<Line label="Model">{values.llmModel || PROVIDERS[values.llmProvider]?.model || "—"}</Line>
+			<Line label="API key"><Pill tone={saved.llmApiKey ? "green" : "gray"}>{saved.llmApiKey ? "Saved" : "Missing"}</Pill></Line>
+		</Card2>
+	);
+}
+
+const SECTIONS = ["Site", "Treg", "AI Provider", "Image generation", "Google", "Budget", "Digest"] as const;
+type SectionTitle = (typeof SECTIONS)[number];
+const TABS = ["Website", "Integrations", "Tracking", "AI Settings"] as const;
+type PageTitle = (typeof TABS)[number];
+
+/** Which tab shows each form. */
+const TAB_OF: Record<SectionTitle, PageTitle> = {
+	Site: "Website",
+	Treg: "Integrations",
+	Google: "Integrations",
+	Digest: "Integrations",
+	Budget: "Tracking",
+	"AI Provider": "AI Settings",
+	"Image generation": "AI Settings",
+};
+
+const CARD: Record<SectionTitle, [string, string]> = {
+	Site: ["Website settings", "What the plugin watches and where it writes"],
+	Treg: ["Treg", "Keyword, competitor and AI answer data"],
+	Google: ["Google", "Search Console, GA4 and PageSpeed"],
+	Digest: ["Weekly digest", "Optional email through your Mailflare"],
+	Budget: ["Tracking and limits", "Keyword limits and monthly spend caps"],
+	"AI Provider": ["AI provider", "The model that writes briefs and analyses"],
+	"Image generation": ["Image generation", "Generate images from placeholders in the draft editor"],
+};
+
+const INTEGRATION_ICONS: Partial<Record<SectionTitle, Icon>> = {
+	Treg: ChartLineUpIcon,
+	Google: GoogleLogoIcon,
+	Digest: EnvelopeSimpleIcon,
+};
 
 const slug = (title: string) => title.toLowerCase().replaceAll(" ", "-");
 
-/** The form and the section menu are two columns that scroll on their own; narrow screens stack them. */
+/** Settings cards with section navigation on the right. */
 const LAYOUT = `
-.seo-settings-body { display: flex; flex: 1; min-height: 0; flex-direction: column; }
-.seo-settings-menu { display: flex; flex-shrink: 0; gap: 4px; overflow: auto; padding: 8px 24px; border-bottom: 1px solid var(--color-kumo-line); }
-.seo-settings-menu > * { flex-shrink: 0; white-space: nowrap; }
-.seo-settings-content { display: flex; max-width: 42rem; flex-direction: column; gap: 20px; }
-@media (min-width: 768px) {
-	.seo-settings-body { flex-direction: row-reverse; }
-	.seo-settings-menu { flex-direction: column; width: 240px; padding: 16px; border-bottom: 0; border-inline-start: 1px solid var(--color-kumo-line); }
-}
+.seo-settings-content { display: flex; flex-direction: column; gap: 16px; }
+.seo-settings-body { display: flex; flex: 1; min-height: 0; flex-direction: row-reverse; }
+.seo-settings-scroll { min-width: 0; }
+.seo-lines { display: flex; flex-direction: column; }
+.seo-line { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 0; border: 0; border-top: 1px solid var(--color-kumo-line); background: none; font: inherit; font-size: 13px; text-align: start; color: var(--text-color-kumo-default); }
+.seo-lines > .seo-line:first-child { border-top: 0; }
+button.seo-line { cursor: pointer; }
+button.seo-line:hover { background: var(--color-kumo-tint); }
+.seo-line > .sa-muted:first-child { flex: 1; }
+.seo-line > span:first-child:not(.sa-muted) { flex: 1; min-width: 0; }
+.seo-line-value { max-width: 60%; overflow-wrap: anywhere; font-weight: 500; text-align: end; }
 `;
 
-/** The shown page lives in the URL hash, so reload and the browser's back button work. */
+/** The shown tab lives in the URL hash, so reload and the browser's back button work. */
 function useSection() {
 	const read = (): PageTitle => {
 		const hash = window.location.hash.slice(1);
-		return PAGES.find((title) => slug(title) === hash) ?? "Site";
+		return TABS.find((title) => slug(title) === hash) ?? "Website";
 	};
 	const [active, setActive] = useState(read);
 	useEffect(() => {
@@ -98,46 +253,41 @@ function useSection() {
 	const open = (title: PageTitle) => {
 		window.location.hash = slug(title);
 		setActive(title);
-		// A new page starts at its top, not where the last one was scrolled to.
-		document.querySelector(".seo-settings-scroll")?.scrollTo({ top: 0 });
 	};
 	return { active, open };
 }
 
-function MenuItem({ title, ready, current, onClick }: {
-	title: string;
-	/** Undefined for pages that have nothing to set up. */
-	ready?: boolean;
-	current: boolean;
-	onClick: () => void;
-}) {
-	const Icon = ready ? CheckIcon : WarningIcon;
+function TabItem({ title, ready, current, onClick }: { title: string; ready: boolean; current: boolean; onClick: () => void }) {
 	return (
-		<button
-			type="button"
-			className={`flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-start text-sm text-kumo-default ${current ? "bg-kumo-tint font-medium" : ""}`}
-			aria-current={current ? "page" : undefined}
-			onClick={onClick}
-		>
+		<button type="button" aria-current={current ? "page" : undefined} onClick={onClick}>
 			{title}
-			{ready !== undefined && (
-				<Icon
-					size={16}
-					weight={ready ? "bold" : "fill"}
-					className={`ms-auto ${ready ? "text-kumo-success" : "text-kumo-warning"}`}
-					aria-label={ready ? "Set up" : "Missing details"}
-				/>
-			)}
+			{!ready && <WarningIcon size={14} weight="fill" className="text-kumo-warning" aria-label="Missing details" />}
 		</button>
+	);
+}
+
+/** A titled card around content that is not a form. */
+function Panel({ title, note, children }: { title: string; note: string; children: ReactNode }) {
+	return (
+		<section className="sa-card">
+			<header>
+				<h2>{title}</h2>
+			</header>
+			<span className="sa-muted">{note}</span>
+			{children}
+		</section>
 	);
 }
 
 /** Whether each section has what it needs. */
 export function readiness({ values, saved }: Data): Record<SectionTitle, boolean> {
+	const endpoint = imageEndpoint(values.imageProvider, values.imageBaseUrl, values);
 	return {
 		Site: Boolean(values.targetDomain),
-		DataForSEO: values.dataforseoVia === "treg" ? saved.tregToken : saved.dataforseoLogin && saved.dataforseoPassword,
+		Treg: saved.tregToken,
 		"AI Provider": saved.llmApiKey && Boolean(values.llmBaseUrl && values.llmModel),
+		"Image generation": values.imageProvider === "off" || Boolean(endpoint && values.imageModel &&
+			(saved.imageApiKey || (saved.llmApiKey && canReuseTextKey(values.imageProvider, endpoint, values)))),
 		Google: saved.gscServiceAccount && Boolean(values.gscSiteUrl),
 		Budget: values.budgetUsd > 0 || values.budgetTokens > 0,
 		Digest: Boolean(values.digestTo && values.mailflareUrl) && saved.mailflareKey && values.digestDay >= 0,
@@ -149,7 +299,7 @@ export function Sections({ data, ready, busy, run, active }: {
 	ready: Record<SectionTitle, boolean>;
 	busy: string;
 	run: Run;
-	active: PageTitle;
+	active: PageTitle | SectionTitle | "none";
 }) {
 	const { values, saved } = data;
 	const shared = { busy, run, active };
@@ -194,42 +344,19 @@ export function Sections({ data, ready, busy, run, active }: {
 			</Section>
 			<Section
 				{...shared}
-				title="DataForSEO"
+				title="Treg"
 				checkable
-				ready={ready.DataForSEO}
+				ready={ready.Treg}
 				initial={{
-					dataforseoVia: values.dataforseoVia,
-					dataforseoLogin: "",
-					dataforseoPassword: "",
 					tregToken: "",
 					backlinks: values.backlinks ? "on" : "off",
 				}}
 			>
 				{(field, set) => (
 					<>
-						<Item help={HELP.dataforseoVia}>
-							<Select
-								label="Connection"
-								className="w-full"
-								value={field("dataforseoVia").value}
-								onValueChange={(value) => set("dataforseoVia", String(value))}
-								items={{ direct: "DataForSEO account", treg: "Treg (no DataForSEO account needed)" }}
-							/>
+						<Item help={HELP.tregToken}>
+							<Input className="w-full" label="Treg token (agent token or dashboard API key)" {...secret(saved.tregToken)} {...field("tregToken")} />
 						</Item>
-						{field("dataforseoVia").value === "treg" ? (
-							<Item help={HELP.tregToken}>
-								<Input className="w-full" label="Treg token (agent token or dashboard API key)" {...secret(saved.tregToken)} {...field("tregToken")} />
-							</Item>
-						) : (
-							<>
-								<Item help={HELP.dataforseoLogin}>
-									<Input className="w-full" label="API login" {...secret(saved.dataforseoLogin)} {...field("dataforseoLogin")} />
-								</Item>
-								<Item help={HELP.dataforseoPassword}>
-									<Input className="w-full" label="API password" {...secret(saved.dataforseoPassword)} {...field("dataforseoPassword")} />
-								</Item>
-							</>
-						)}
 						<Item help={HELP.backlinks}>
 							<Select
 								label="Backlinks"
@@ -239,9 +366,6 @@ export function Sections({ data, ready, busy, run, active }: {
 								items={{ off: "Off", on: "On" }}
 							/>
 						</Item>
-						{field("backlinks").value === "on" && field("dataforseoVia").value === "direct" && (
-							<Note>With your own DataForSEO account, the Backlinks API needs its own subscription with a monthly minimum.</Note>
-						)}
 					</>
 				)}
 			</Section>
@@ -326,6 +450,42 @@ export function Sections({ data, ready, busy, run, active }: {
 			</Section>
 			<Section
 				{...shared}
+				title="Image generation"
+				ready={ready["Image generation"]}
+				saveAction="save_image_generation"
+				initial={{
+					imageProvider: values.imageProvider,
+					imageBaseUrl: values.imageBaseUrl,
+					imageModel: values.imageModel,
+					imageApiKey: "",
+				}}
+			>
+				{(field, set) => {
+					const provider = imageProvider(field("imageProvider").value);
+					const endpoint = imageEndpoint(provider, field("imageBaseUrl").value, values);
+					const reuse = saved.llmApiKey && canReuseTextKey(provider, endpoint, values);
+					const same = provider === values.imageProvider && endpoint === imageEndpoint(values.imageProvider, values.imageBaseUrl, values);
+					return (
+						<>
+							<Select label="Image provider" className="w-full" items={IMAGE_PROVIDERS} value={provider} onValueChange={(value) => {
+								const next = String(value);
+								set("imageProvider", next);
+								set("imageModel", next === values.imageProvider ? values.imageModel : "");
+								set("imageApiKey", "");
+							}} />
+							{provider !== "off" && <>
+								{provider === "custom" && <Input className="w-full" label="Image API base URL" placeholder={values.llmProvider === "custom" ? values.llmBaseUrl : "https://api.example.com/v1"} {...field("imageBaseUrl")} />}
+								<Input className="w-full" label="Image model name" required {...field("imageModel")} />
+								<Input className="w-full" label={reuse || (same && saved.imageApiKey) ? "Image API key (optional)" : "Image API key"}
+									{...secret(same && saved.imageApiKey)} {...field("imageApiKey")} />
+								{reuse && <Note>Uses your text API key if no separate image key is saved.</Note>}
+							</>}
+						</>
+					);
+				}}
+			</Section>
+			<Section
+				{...shared}
 				title="Google"
 				checkable
 				note="Search Console, GA4 and PageSpeed"
@@ -363,7 +523,7 @@ export function Sections({ data, ready, busy, run, active }: {
 				{(field) => (
 					<>
 						<Item help={HELP.budgetUsd}>
-							<Input className="w-full" label="Monthly DataForSEO cap in USD (0 = none)" type="number" min={0} step="0.5" {...field("budgetUsd")} />
+							<Input className="w-full" label="Monthly Treg cap in USD (0 = none)" type="number" min={0} step="0.5" {...field("budgetUsd")} />
 						</Item>
 						<Item help={HELP.keywordLimit}>
 							<Input className="w-full" label="Ranked keywords per refresh (up to 1000)" type="number" min={1} max={1000} {...field("keywordLimit")} />
@@ -451,6 +611,7 @@ function SetupCheck({ busy, run }: { busy: string; run: Run }) {
 const SERVICES: Record<TaskName, string> = {
 	jobs: "Writer jobs",
 	queue: "Content queue",
+	queueResearch: "Writing queue research",
 	publish: "Auto-publish",
 	outcomes: "Post results",
 	ranks: "Rank check",
@@ -470,7 +631,7 @@ function ActivityLog() {
 	return (
 		<Card>
 			<ActivityRows />
-			<Note>Latest run of each task.</Note>
+			<Note>Latest run of each task and section failures from the last saved backlink refresh.</Note>
 		</Card>
 	);
 }
@@ -479,18 +640,19 @@ function ActivityRows() {
 	const { data, error } = useView("activity");
 	if (error) return <p className="text-sm text-kumo-danger">{error}</p>;
 	if (!data) return <Loader aria-label="Loading" />;
-	const rows = (Object.keys(data.tasks) as TaskName[])
-		.map((name) => ({ name, ...data.tasks[name]! }))
-		.sort((a, b) => b.at.localeCompare(a.at));
+	const rows = [
+		...(Object.keys(data.tasks) as TaskName[]).map((name) => ({ key: name, service: SERVICES[name] ?? name, ...data.tasks[name]! })),
+		...data.backlinkFailures.map(({ id, at, section, message }) => ({ key: `backlinks:${id}`, service: `Backlinks · ${section}`, at, message, ok: false })),
+	].sort((a, b) => b.at.localeCompare(a.at));
 	return (
 		<DataTable
 			empty="Nothing has run yet."
 			columns={["Time (UTC)", "Service", "Log"]}
 			rows={rows.map((row) => ({
-				key: row.name,
+				key: row.key,
 				cells: [
 					<span className="whitespace-nowrap">{row.at.slice(0, 16).replace("T", " ")}</span>,
-					SERVICES[row.name] ?? row.name,
+					row.service,
 					<span className={row.ok ? undefined : "text-kumo-danger"}>{row.message}</span>,
 				],
 			}))}
@@ -523,19 +685,11 @@ interface Field {
 	onChange: (event: { target: { value: string } }) => void;
 }
 
-/** One input per line, with its help underneath. */
-const Item = ({ help, children }: { help: ReactNode; children: ReactNode }) => (
-	<div className="flex w-full flex-col gap-1.5">
-		{children}
-		{help}
-	</div>
-);
-
 /**
  * One section's form; saving only writes the fields it contains. Stays mounted while another page
  * is shown, so unsaved edits survive.
  */
-function Section({ title, note, ready, initial, checkable, action, busy, run, active, children }: {
+function Section({ title, note, ready, initial, checkable, action, busy, run, active, children, saveAction = "save_settings" }: {
 	title: SectionTitle;
 	note?: string;
 	ready: boolean;
@@ -547,7 +701,8 @@ function Section({ title, note, ready, initial, checkable, action, busy, run, ac
 	busy: string;
 	run: Run;
 	/** The page being shown. */
-	active: PageTitle;
+	active: PageTitle | SectionTitle | "none";
+	saveAction?: string;
 	children: (field: (name: string) => Field, set: (name: string, value: string) => void) => ReactNode;
 }) {
 	const [edits, setEdits] = useState<Values>({});
@@ -565,13 +720,23 @@ function Section({ title, note, ready, initial, checkable, action, busy, run, ac
 		event.preventDefault();
 		setSaving(true);
 		setChecks([]);
-		await run("save_settings", { values: { ...initial, ...edits } });
-		setEdits({});
+		const result = await run(saveAction, { values: { ...initial, ...edits } });
+		if (saveAction === "save_settings" || result?.type === "success") setEdits({});
 		setSaving(false);
 	};
-	if (active !== title) return null;
-	return (
-		<form className="flex w-full flex-col gap-5" onSubmit={(e) => void submit(e)}>
+	if (active !== title && active !== TAB_OF[title]) return null;
+	const icon = active === "Integrations" ? INTEGRATION_ICONS[title] : undefined;
+	const [name, description] = CARD[title];
+	const form = (
+		<form className={icon ? "seo-integration-form" : "sa-card"} style={{ gap: 20 }} onSubmit={(e) => void submit(e)}>
+			{!icon && (
+				<>
+					<header>
+						<h2>{name}</h2>
+					</header>
+					<span className="sa-muted" style={{ marginTop: -8 }}>{description}</span>
+				</>
+			)}
 			{children(field, set)}
 			<CheckResults checks={checks} />
 			<div className="flex flex-wrap items-center justify-end gap-3">
@@ -596,5 +761,12 @@ function Section({ title, note, ready, initial, checkable, action, busy, run, ac
 			</div>
 			{note && <Note>{note}</Note>}
 		</form>
+	);
+	if (!icon) return form;
+	const status = ready ? "configured" : "missing";
+	return (
+		<SettingsIntegration name={name} description={description} icon={icon} requiredStatus={title === "Treg" ? status : undefined}>
+			{form}
+		</SettingsIntegration>
 	);
 }

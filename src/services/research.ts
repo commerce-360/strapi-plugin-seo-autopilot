@@ -7,7 +7,7 @@ import { loadSettings, normalizeDomain } from "../lib/settings";
 import { newId, now, store } from "../lib/store";
 import type { AiVisibility, Cluster, Keyword, QuerySnapshot, Research, Settings } from "../types";
 import { UNTRUSTED_NOTE } from "./ai-writer";
-import { contentGap, keywordSuggestions, llmMentions, relatedKeywords, serp } from "./dataforseo";
+import { contentGap, keywordSuggestions, llmMentions, relatedKeywords, serp } from "./treg";
 import { listCompetitors } from "./insights";
 import { array, complete, object, string } from "./llm";
 import { getProfile, profileText } from "./profile";
@@ -86,6 +86,7 @@ export async function runResearch(ctx: PluginContext, query: string): Promise<vo
 		clusters: await clusterKeywords(ctx, s, keywords),
 		serp: results.organic.slice(0, 5),
 		questions: results.questions.slice(0, 10),
+		...(results.aiOverview ? { aiOverview: results.aiOverview } : {}),
 	};
 	await store(ctx).research.put(newId(), research);
 }

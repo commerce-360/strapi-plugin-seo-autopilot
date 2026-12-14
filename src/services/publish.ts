@@ -8,6 +8,7 @@ import { ageInDays, CHECK_DAYS, dueCheck, isWeak, learnWeights, publishProblems,
 import { findBodyField, getEntry, listPublished, SUMMARY_FIELDS } from "../lib/content";
 import { pagePath } from "../lib/format";
 import { errorMessage } from "../lib/http";
+import { draftHasImage } from "../lib/publish-images";
 import { loadSettings } from "../lib/settings";
 import { now, queryAll, store } from "../lib/store";
 import type { AutoPost, DraftBlock, OutcomeCheck, Settings } from "../types";
@@ -30,13 +31,15 @@ async function readFacts(ctx: PluginContext, s: Settings, post: AutoPost): Promi
 	const summaryField = SUMMARY_FIELDS.find((field) => schema.fields.some((f) => f.slug === field));
 	const seo = entry.data.seo as { description?: unknown } | undefined;
 	const description = (summaryField && entry.data[summaryField]) ?? seo?.description ?? "";
+	const body = entry.data[slug];
 	const { entries } = await listPublished(ctx, s.trackedCollections);
 	return {
 		published: (entry as { status?: string }).status === "published",
 		facts: {
 			title: String(entry.data[schema.titleField ?? "title"] ?? ""),
 			description: typeof description === "string" ? description : "",
-			body: entry.data[slug],
+			body,
+			missingRequiredImage: !draftHasImage(entry, schema, body),
 			keyword: post.keyword,
 			domain: s.targetDomain,
 			pages: entries

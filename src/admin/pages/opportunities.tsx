@@ -1,31 +1,33 @@
+import { cost, CostLabel } from "../billing";
+import { KeywordLabel } from "../keyword-status";
 import { Badge, Button } from "@cloudflare/kumo";
 import { useState, type ReactNode } from "react";
-import { day, number, percent, position } from "../../lib/format";
+import { number, percent, position } from "../../lib/format";
 import { ESTIMATE_TEXT, GROUPS, KEYWORD_FILTER_TEXT, RULES, type Group, type Metrics, type Opportunity, type OpportunityList } from "../../lib/rules";
 import { useView, type Run } from "../api";
-import { ActionButton, Actions, Card, Count, Note, Page, SelectTable, Source } from "../ui";
+import { Pill } from "../kit";
+import { queueItems } from "../opportunity-queue";
+import { ActionButton, Actions, Card, Count, Note, Page, ScoreBadge, SelectTable, Source } from "../ui";
 
 export function Opportunities() {
 	const { data, error, busy, run } = useView("opportunities");
 	return (
-		<Page data={data} error={error}>
+		<Page
+			data={data}
+			error={error}
+			actions={data && (
+				<>
+					{data.gsc && <ActionButton title="Sync Search Console" id="sync_now" busy={busy} run={run}>Sync</ActionButton>}
+					<ActionButton title={cost.keywords} id="keywords_refresh" busy={busy} run={run}><CostLabel>Refresh</CostLabel></ActionButton>
+					<ActionButton title="Run site audit" id="onpage_run" busy={busy} run={run}>Audit</ActionButton>
+					{data.unscored > 0 && (
+						<ActionButton title={cost.ai} id="keywords_score" busy={busy} run={run}><CostLabel>Score</CostLabel></ActionButton>
+					)}
+				</>
+			)}
+		>
 			{(data) => (
 				<>
-					<Card>
-						<div className="flex flex-wrap gap-2">
-							{data.gsc && <ActionButton id="sync_now" busy={busy} run={run}>Sync Search Console</ActionButton>}
-							<ActionButton id="keywords_refresh" busy={busy} run={run}>Refresh keywords (billed)</ActionButton>
-							<ActionButton id="onpage_run" busy={busy} run={run}>Run audit</ActionButton>
-							{data.unscored > 0 && (
-								<ActionButton id="keywords_score" busy={busy} run={run}>Score keywords (billed)</ActionButton>
-							)}
-						</div>
-						<Note>
-							Search Console: {data.gsc ? "connected" : "not connected"}. Keywords refreshed:{" "}
-							{data.keywordsAt ? day(data.keywordsAt) : "never"}. Audit run: {data.auditAt ? day(data.auditAt) : "never"}.
-							{data.unscored > 0 && ` ${number(data.unscored)} keyword(s) are hidden until scored for relevance.`}
-						</Note>
-					</Card>
 					{(Object.keys(GROUPS) as Group[]).map((group) => (
 						<Card key={group} title={GROUPS[group]}>
 							{data.lists
@@ -67,20 +69,14 @@ const COLUMNS: Column[] = [
 	metric("Click rate", "ctr", (v) => percent(Number(v))),
 	metric("Change", "change", (v) => `${Number(v) > 0 ? "+" : ""}${v}%`),
 	metric("Position", "position", (v) => position(Number(v))),
-	metric("Difficulty", "difficulty"),
-	metric("Relevance", "relevance"),
+	metric("Difficulty", "difficulty", (value) => (
+		<Pill tone={Number(value) < 30 ? "green" : Number(value) < 60 ? "orange" : "red"}>{value}</Pill>
+	)),
+	metric("Relevance", "relevance", (value) => <ScoreBadge score={Number(value)} title="Relevance to your site, out of 100" />),
 	metric("Intent", "intent"),
 	metric("Updated", "updated"),
 	{ label: "Est. clicks", value: (item) => item.gain, show: (v) => <Count value={Number(v)} prefix="+" from={1_000} /> },
 ];
-
-/** One queue item per row the writer can act on: a new article, or a refresh of our post. */
-const queueItems = (items: Opportunity[]) =>
-	items.flatMap((item) => {
-		const action = item.actions.find((a) => a.type === "writer");
-		if (action?.type !== "writer") return [];
-		return [{ keyword: action.keyword, cluster: action.cluster ?? [], postKey: action.refresh ?? "" }];
-	});
 
 const has = (value: unknown) => value !== null && value !== undefined && value !== "";
 
@@ -89,6 +85,7 @@ function RuleList({ list, busy, run }: { list: OpportunityList; busy: string; ru
 	const rule = RULES[list.rule];
 	const columns = COLUMNS.filter((column) => list.items.some((item) => has(column.value(item))));
 	const notes = list.items.some((item) => item.note);
+	const headers = ["What", ...columns.map((column) => column.label), ...(notes ? ["Note"] : []), "Action"];
 	const save = async (keys: string[], clear: () => void) => {
 		const picked = list.items.filter((item) => keys.includes(item.key)).flatMap((item) =>
 			item.keywords.map((keyword) => ({
@@ -111,29 +108,33 @@ function RuleList({ list, busy, run }: { list: OpportunityList; busy: string; ru
 			<div className="flex flex-wrap items-center gap-3">
 				<div className="flex min-w-0 flex-1 flex-col gap-1">
 					<span className="flex flex-wrap items-center gap-2 text-sm font-medium text-kumo-default">
-						{rule.title}
+						<Button
+							type="button"
+							variant="ghost"
+							className={`h-auto p-0 hover:bg-transparent hover:underline ${open ? "text-kumo-link" : "text-kumo-default"}`}
+							aria-expanded={open}
+							onClick={() => setOpen(!open)}
+						>
+							{rule.title}
+						</Button>
 						<Badge variant={list.total ? "success" : "secondary"}>{number(list.total)}</Badge>
 						<Source>{rule.source}</Source>
 					</span>
 					<Note>{rule.text}</Note>
 				</div>
-				{list.total > 0 && (
-					<Button size="sm" variant="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
-						{open ? "Hide" : "View"}
-					</Button>
-				)}
 			</div>
 			{open && (
 				<>
 					<SelectTable
 						size={10}
 						empty="Nothing found."
-						columns={["What", ...columns.map((c) => c.label), ...(notes ? ["Note"] : []), "Action"]}
+						columns={headers}
+						columnControls={{ visible: headers.map((label, index) => ({ label, index })), menu: null }}
 						rows={list.items.map((item) => ({
 							key: item.key,
 							label: item.subject,
 							cells: [
-								item.subject,
+								<KeywordLabel keyword={item.subject} keywords={item.keywords} />,
 								...columns.map((column) => {
 									const value = column.value(item);
 									// A row without a count of its own covers one keyword.

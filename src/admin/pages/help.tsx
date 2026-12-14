@@ -1,37 +1,55 @@
-/** Help shown under each Settings input: what the field is and where to get it. */
-import { CaretRightIcon } from "@phosphor-icons/react";
-import { useState, type ReactNode } from "react";
+import { Button, Dialog, Label, type Input } from "@cloudflare/kumo";
+import { cloneElement, useId, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import type { Provider } from "../../lib/providers";
 
-/** A "See ..." link that opens the description and instructions below it. */
-function Help({ see, children, steps }: { see: string; children: ReactNode; steps?: ReactNode[] }) {
-	const [open, setOpen] = useState(false);
+export const SECRETS_NOTE = "Secrets are encrypted and never shown again. Leave one empty to keep it.";
+
+export const HELP_STYLES = `
+.seo-field-help > button { flex-shrink: 0; margin-inline-start: auto; padding-inline: 0; color: var(--text-color-kumo-subtle); }
+.seo-field-help > button:hover { background: transparent; text-decoration: underline; }
+`;
+
+export function Item({ help, children }: {
+	help: ReactNode;
+	children: ReactElement<Pick<ComponentProps<typeof Input>, "id" | "label" | "aria-labelledby">>;
+}) {
+	const generatedId = useId();
+	const id = children.props.id ?? generatedId;
+	const labelId = `${id}-label`;
 	return (
-		<div className="flex flex-col items-start gap-2">
-			<button
-				type="button"
-				className="flex cursor-pointer items-center gap-1 text-sm text-kumo-link hover:underline"
-				aria-expanded={open}
-				onClick={() => setOpen(!open)}
-			>
-				See {see}
-				<CaretRightIcon size={12} className={open ? "rotate-90" : ""} />
-			</button>
-			{open && (
-				<div className="flex w-full flex-col gap-2 rounded-lg border border-kumo-line p-3 text-sm text-kumo-default">
-					<p>{children}</p>
+		<div className="flex w-full flex-col gap-2">
+			<div className="seo-field-help flex items-center gap-2">
+				<Label htmlFor={id}><span id={labelId}>{children.props.label}</span></Label>
+				{help}
+			</div>
+			{cloneElement(children, { id, label: undefined, "aria-labelledby": labelId })}
+		</div>
+	);
+}
+
+function Help({ title, children, steps }: { title: string; children: ReactNode; steps?: ReactNode[] }) {
+	return (
+		<Dialog.Root>
+			<Dialog.Trigger render={(props) => (
+				<Button {...props} type="button" size="xs" variant="ghost" aria-description={title}>Details</Button>
+			)} />
+			<Dialog size="lg" className="p-4">
+				<div className="flex flex-col gap-3">
+					<Dialog.Title>{title}</Dialog.Title>
+					<Dialog.Description>{children}</Dialog.Description>
 					{steps && (
-						<ol className="flex flex-col gap-1">
+						<ol className="flex flex-col gap-1 text-sm">
 							{steps.map((step, i) => (
-								<li key={i}>
-									{i + 1}. {step}
-								</li>
+								<li key={i}>{i + 1}. {step}</li>
 							))}
 						</ol>
 					)}
+					<div className="flex justify-end">
+						<Dialog.Close render={(props) => <Button {...props} size="sm" variant="secondary">Close</Button>} />
+					</div>
 				</div>
-			)}
-		</div>
+			</Dialog>
+		</Dialog.Root>
 	);
 }
 
@@ -44,38 +62,30 @@ const Out = ({ href, children }: { href: string; children: ReactNode }) => (
 const cloudConsole = <Out href="console.cloud.google.com">console.cloud.google.com</Out>;
 
 export const HELP = {
-	trackedCollections: <Help see="where to find collection slugs">Slugs of the content collections to analyze, such as blog. See Content Types in this admin.</Help>,
+	trackedCollections: <Help title="Where to find collection slugs">Slugs of the content collections to analyze, such as blog. See Content Types in this admin.</Help>,
 	locationCode: (
-		<Help see="location codes">
+		<Help title="Location codes">
 			Country used for search results and keyword data. Examples: 2840 US, 2826 UK, 2124 Canada, 2036 Australia, 2276
-			Germany, 2702 Singapore, 2704 Vietnam.{" "}
-			<Out href="docs.dataforseo.com/v3/serp/google/locations/">Full list</Out>.
+			Germany, 2702 Singapore, 2704 Vietnam.
 		</Help>
 	),
-	languageCode: <Help see="language code examples">Two-letter language of your content and searches, such as en, de or vi.</Help>,
+	languageCode: <Help title="Language code examples">Two-letter language of your content and searches, such as en, de or vi.</Help>,
 	draftCollection: (
-		<Help see="what the collection needs">
+		<Help title="What the collection needs">
 			Collection slug where AI drafts are created. It needs a Portable Text field, or a text field named content or body.
 		</Help>
 	),
-	brandTerms: <Help see="how brand terms are used">Your brand and product names. Used to measure how often AI answers mention you.</Help>,
+	brandTerms: <Help title="How brand terms are used">Your brand and product names. Used to measure how often AI answers mention you.</Help>,
 
 	backlinks: (
-		<Help see="what backlinks add and cost">
-			Referring domains, backlinks, anchors and broken backlinks, refreshed monthly. Billed per call. Through Treg it is
-			paid from your prepaid balance; with a DataForSEO account the Backlinks API needs its own subscription. A part your
-			connection does not offer is hidden.
+		<Help title="What backlinks add and cost">
+			Referring domains, backlinks, anchors and broken backlinks, refreshed monthly. Treg bills each call against your prepaid
+			balance. Reports unavailable through Treg are hidden.
 		</Help>
 	),
-	keywordLimit: <Help see="how keyword refreshes are billed">DataForSEO bills ranked keywords per row. They are refreshed monthly.</Help>,
-	dataforseoVia: (
-		<Help see="connection options">
-			DataForSEO supplies keywords, rankings, competitors, crawls and AI visibility. Use your own account, or Treg, which
-			relays the same requests, bills its own prepaid balance and sees what is sent.
-		</Help>
-	),
+	keywordLimit: <Help title="How keyword refreshes are billed">Treg bills ranked keywords per row. They are refreshed monthly.</Help>,
 	tregToken: (
-		<Help see="how to get a Treg token"
+		<Help title="How to get a Treg token"
 			steps={[
 				<>
 					Sign up at <Out href="treg.to">treg.to</Out> and make sure the balance has credit.
@@ -84,47 +94,28 @@ export const HELP = {
 				"Paste it here. A personal sign-in token does not work.",
 			]}
 		>
-			Team token that Treg bills calls to.
-		</Help>
-	),
-	dataforseoLogin: (
-		<Help see="how to get the API login"
-			steps={[
-				<>
-					Sign in at <Out href="app.dataforseo.com">app.dataforseo.com</Out> and add funds.
-				</>,
-				"Open API Access.",
-				"Copy the API login, usually your account email.",
-			]}
-		>
-			Login for the DataForSEO API.
-		</Help>
-	),
-	dataforseoPassword: (
-		<Help see="where to find the API password">
-			The API password shown under API Access at <Out href="app.dataforseo.com">app.dataforseo.com</Out>. It is not the
-			password you sign in to the website with.
+			Treg bills SEO data requests to the team's prepaid balance.
 		</Help>
 	),
 
-	llmProvider: <Help see="what the provider does">Service that writes briefs, drafts and title suggestions. Billed by that provider.</Help>,
+	llmProvider: <Help title="What the provider does">Service that writes briefs, drafts and title suggestions. Billed by that provider.</Help>,
 	llmBaseUrl: (
-		<Help see="endpoint requirements">
+		<Help title="Endpoint requirements">
 			Base address of the API, up to /v1, without /chat/completions. It must use https and be reachable on the public
 			internet.
 		</Help>
 	),
 	llmJsonMode: (
-		<Help see="which mode to choose">
+		<Help title="Which mode to choose">
 			How the model is asked for structured answers. Start with JSON schema. If Check connection fails, try JSON object,
 			then Prompt only.
 		</Help>
 	),
-	llmModel: <Help see="what this model is used for">Exact model ID as the provider names it. Used for briefs, analysis and suggestions.</Help>,
-	writerModel: <Help see="what this model is used for">Model ID used to write article sections, which takes most of the tokens.</Help>,
+	llmModel: <Help title="What this model is used for">Exact model ID as the provider names it. Used for briefs, analysis and suggestions.</Help>,
+	writerModel: <Help title="What this model is used for">Model ID used to write article sections, which takes most of the tokens.</Help>,
 
 	gscServiceAccount: (
-		<Help see="how to create the service account"
+		<Help title="How to create the service account"
 			steps={[
 				<>At {cloudConsole}, create or select a project.</>,
 				"APIs & Services → Library: enable Google Search Console API. For GA4, also enable Google Analytics Data API.",
@@ -138,7 +129,7 @@ export const HELP = {
 		</Help>
 	),
 	gscSiteUrl: (
-		<Help see="how to set the property"
+		<Help title="How to set the property"
 			steps={[
 				<>
 					Open <Out href="search.google.com/search-console">Search Console</Out> and select your property.
@@ -151,7 +142,7 @@ export const HELP = {
 		</Help>
 	),
 	ga4PropertyId: (
-		<Help see="how to find the property ID"
+		<Help title="How to find the property ID"
 			steps={[
 				<>
 					In <Out href="analytics.google.com">Google Analytics</Out>, open Admin → Property settings.
@@ -164,7 +155,7 @@ export const HELP = {
 		</Help>
 	),
 	pagespeedKey: (
-		<Help see="how to create the API key"
+		<Help title="How to create the API key"
 			steps={[
 				<>At {cloudConsole}, open APIs & Services → Library.</>,
 				"Enable Chrome UX Report API and PageSpeed Insights API.",
@@ -176,14 +167,14 @@ export const HELP = {
 		</Help>
 	),
 
-	budgetUsd: <Help see="what happens at the cap">When this month's DataForSEO spend reaches this amount, billed calls stop and jobs wait.</Help>,
-	budgetTokens: <Help see="what happens at the cap">When this month's AI token use reaches this number, AI calls stop and jobs wait.</Help>,
+	budgetUsd: <Help title="What happens at the cap">When this month's Treg spend reaches this amount, billed calls stop and jobs wait.</Help>,
+	budgetTokens: <Help title="What happens at the cap">When this month's AI token use reaches this number, AI calls stop and jobs wait.</Help>,
 
-	digestTo: <Help see="who receives the digest">Email address that receives the weekly summary.</Help>,
-	digestDay: <Help see="when it is sent">Weekday the summary is sent, or Off.</Help>,
-	mailflareUrl: <Help see="which address to enter">Address of your Mailflare installation, such as https://mail.example.com.</Help>,
+	digestTo: <Help title="Who receives the digest">Email address that receives the weekly summary.</Help>,
+	digestDay: <Help title="When it is sent">Weekday the summary is sent, or Off.</Help>,
+	mailflareUrl: <Help title="Which address to enter">Address of your Mailflare installation, such as https://mail.example.com.</Help>,
 	mailflareKey: (
-		<Help see="how to create the API key"
+		<Help title="How to create the API key"
 			steps={[
 				"In Mailflare, open Settings → API keys.",
 				"Create a key with the send scope. If you limit it to mailboxes, include the sender's mailbox.",
@@ -193,9 +184,9 @@ export const HELP = {
 			Lets the plugin send the digest.
 		</Help>
 	),
-	mailflareFrom: <Help see="which address to use">Address the digest is sent from. It must belong to the mailbox below.</Help>,
+	mailflareFrom: <Help title="Which address to use">Address the digest is sent from. It must belong to the mailbox below.</Help>,
 	mailflareMailboxId: (
-		<Help see="how to find the mailbox ID">
+		<Help title="How to find the mailbox ID">
 			In Mailflare, open Settings → Mailboxes and select the sender's mailbox. The ID is the end of the page address,
 			after settings=mailboxes/ (the / may show as %2F).
 		</Help>
@@ -204,22 +195,22 @@ export const HELP = {
 
 export const API_KEY_HELP: Record<Provider, ReactNode> = {
 	anthropic: (
-		<Help see="how to get an API key">
+		<Help title="How to get an API key">
 			Create a key at <Out href="platform.claude.com/settings/keys">platform.claude.com</Out> → API keys. The account needs
 			credit.
 		</Help>
 	),
 	openai: (
-		<Help see="how to get an API key">
+		<Help title="How to get an API key">
 			Create a key at <Out href="platform.openai.com/api-keys">platform.openai.com/api-keys</Out>. The account needs
 			credit, and a restricted key needs model request permission.
 		</Help>
 	),
 	openrouter: (
-		<Help see="how to get an API key">
+		<Help title="How to get an API key">
 			Create a key at <Out href="openrouter.ai/settings/keys">openrouter.ai/settings/keys</Out>. The account needs credit
 			for paid models.
 		</Help>
 	),
-	custom: <Help see="where the key is sent">API key from your provider, sent only to the endpoint URL below.</Help>,
+	custom: <Help title="Where the key is sent">API key from your provider, sent only to the endpoint URL below.</Help>,
 };

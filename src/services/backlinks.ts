@@ -9,10 +9,10 @@ import {
 	backlinkHistory,
 	backlinkList,
 	backlinkSummary,
-	hasDataForSeo,
+	hasTregToken,
 	linkIntersect,
 	referringDomains,
-} from "./dataforseo";
+} from "./treg";
 import { listCompetitors } from "./insights";
 
 const BACKLINKS_KEY = "backlinks";
@@ -26,7 +26,7 @@ export async function readBacklinks(ctx: PluginContext, s: Settings): Promise<Ba
 export async function refreshBacklinks(ctx: PluginContext): Promise<string> {
 	const s = await loadSettings(ctx);
 	if (!s.backlinks) throw new Error("Turn on backlinks in Settings");
-	if (!hasDataForSeo(s)) throw new Error("Add DataForSEO credentials in Settings");
+	if (!hasTregToken(s)) throw new Error("Add a Treg token in Settings");
 	if (!s.targetDomain) throw new Error("Set the site URL in the CMS settings");
 	const [previous, competitors] = await Promise.all([readBacklinks(ctx, s), listCompetitors(ctx)]);
 	const unavailable: Record<string, string> = {};

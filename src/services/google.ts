@@ -134,10 +134,10 @@ async function ga4Report(ctx: PluginContext, s: Settings, token: string, method:
 	return body.rows ?? [];
 }
 
-/** Page views from all channels up to yesterday, far enough back to compare two half years. */
+/** Page views from all channels up to yesterday, with enough history for two 365-day periods. */
 export async function ga4PageViews(ctx: PluginContext, s: Settings, token: string): Promise<PageViews> {
 	const rows = await ga4Report(ctx, s, token, "runReport", {
-		dateRanges: [{ startDate: daysAgo(360), endDate: daysAgo(1) }],
+		dateRanges: [{ startDate: daysAgo(730), endDate: daysAgo(1) }],
 		dimensions: [{ name: "date" }],
 		metrics: [{ name: "screenPageViews" }],
 		orderBys: [{ dimension: { dimensionName: "date" } }],

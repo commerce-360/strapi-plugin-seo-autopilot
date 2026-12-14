@@ -19,7 +19,7 @@ export const position = (value: number) => (value ? value.toFixed(1) : "—");
 
 export const day = (iso: string) => iso.slice(0, 10);
 
-/** Ranking effort, from DataForSEO keyword difficulty (0-100). */
+/** Ranking effort, from Treg keyword difficulty (0-100). */
 export const effort = ({ difficulty }: Keyword) =>
 	difficulty === null || difficulty === undefined ? "—" : difficulty < 30 ? "Low" : difficulty < 60 ? "Medium" : "High";
 
@@ -88,7 +88,7 @@ export const ISSUE_LABELS: Record<string, string> = {
 export const DEFAULT_SECTIONS = 6;
 export const MAX_COMPETITORS = 3;
 
-/** Approximate DataForSEO list prices in USD. Actual spend is taken from each response. */
+/** Approximate Treg list prices in USD. Actual spend is taken from each response. */
 const PRICE = { serp: 0.002, page: 0.000125 };
 
 /** Rough size of a draft job, shown before queueing. */

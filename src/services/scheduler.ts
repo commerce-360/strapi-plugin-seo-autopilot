@@ -9,6 +9,7 @@ import { runNextStep } from "./jobs";
 import { keywordStep } from "./keywords";
 import { checkPrompts } from "./prompts";
 import { outcomesStep, publishStep } from "./publish";
+import { researchForQueue } from "./queue-research";
 import { queueStep } from "./queue";
 import { checkRanks } from "./ranks";
 import type { TaskName } from "./schedules";
@@ -34,6 +35,7 @@ const TASKS: Record<TaskName, (ctx: PluginContext) => Promise<string>> = {
 	prompts: (ctx) => checkPrompts(ctx),
 	backlinks: backlinkStep,
 	queue: queueStep,
+	queueResearch: researchForQueue,
 	publish: publishStep,
 	outcomes: outcomesStep,
 };

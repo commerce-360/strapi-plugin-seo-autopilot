@@ -1,6 +1,7 @@
 import type { CollectionSchemaInfo, ContentAccess, PluginContentItem, PluginContext } from "emdash";
 import type { Brief, DraftBlock, PageRef } from "../types";
 import { type BodyFormat, slugify, toMarkdown, toPortableText } from "./blocks";
+import { errorMessage } from "./http";
 
 export const BODY_FIELDS = ["content", "body"];
 export const SUMMARY_FIELDS = ["description", "excerpt", "summary"];
@@ -98,7 +99,16 @@ export async function createDraft(
 
 	const content = ctx.content as Required<ContentAccess>;
 	const slug = slugify(brief.slug || brief.title);
-	const created = await content.create(collection, { ...data, slug });
+	let created;
+	try {
+		created = await content.create(collection, { ...data, slug });
+	} catch (error) {
+		// Some EmDash hosts validate plugin write payloads as collection fields and
+		// generate the slug themselves. Retry only this pre-write validation error.
+		if (errorMessage(error) !== `slug: unknown field on collection '${collection}'`) throw error;
+		const draft = await content.create(collection, data);
+		return { id: draft.id, slug: draft.slug };
+	}
 	if (!slug || created.slug === slug) return { id: created.id, slug: created.slug };
 	// Some hosts derive the slug from the title on create; try to set ours.
 	try {

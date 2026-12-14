@@ -1,5 +1,5 @@
 /**
- * The keyword cache: what DataForSEO says we rank for, metrics for our Search Console queries,
+ * The keyword cache: what Treg says we rank for, metrics for our Search Console queries,
  * easy keyword ideas and past positions. Billed, so refreshed monthly and on demand.
  */
 import type { PluginContext } from "emdash";
@@ -9,8 +9,8 @@ import { terms } from "../lib/links";
 import { loadSettings } from "../lib/settings";
 import { hashId, now, queryAll, replaceRows, store } from "../lib/store";
 import type { Idea, Ideas, KeywordRecord, QuerySnapshot, Settings, SiteProfile } from "../types";
-import { hasDataForSeo, keywordIdeas, keywordOverview, rankedKeywords } from "./dataforseo";
-import { dfsRows, saveHistory } from "./history";
+import { hasTregToken, keywordIdeas, keywordOverview, rankedKeywords } from "./treg";
+import { tregHistoryRows, saveHistory } from "./history";
 import { listCompetitors, refreshOverview, OVERVIEW_KEY } from "./insights";
 import { getProfile, rateUnscored } from "./profile";
 
@@ -83,7 +83,7 @@ export async function scoreKeywords(ctx: PluginContext): Promise<string> {
 
 export async function refreshKeywords(ctx: PluginContext): Promise<string> {
 	const s = await loadSettings(ctx);
-	if (!hasDataForSeo(s)) throw new Error("Add DataForSEO credentials in Settings");
+	if (!hasTregToken(s)) throw new Error("Add a Treg token in Settings");
 	if (!s.targetDomain) throw new Error("Set the site URL in the CMS settings");
 	const db = store(ctx);
 	const at = now();
@@ -115,8 +115,8 @@ export async function refreshKeywords(ctx: PluginContext): Promise<string> {
 		await ctx.kv.set(IDEAS_KEY, { updatedAt: at, items: pickIdeas(ideas.value, profile, ranking) } satisfies Ideas);
 	}
 	if (history.status === "fulfilled") {
-		const overview = await ctx.kv.get<{ history: Parameters<typeof dfsRows>[0] }>(OVERVIEW_KEY);
-		await saveHistory(ctx, "dfs", s.targetDomain, dfsRows(overview?.history ?? []));
+		const overview = await ctx.kv.get<{ history: Parameters<typeof tregHistoryRows>[0] }>(OVERVIEW_KEY);
+		await saveHistory(ctx, "dfs", s.targetDomain, tregHistoryRows(overview?.history ?? []));
 	}
 	const [scoring] = await Promise.allSettled([s.llmApiKey && profile ? scoreKeywords(ctx) : Promise.resolve("")]);
 	const failed = [metrics, ideas, history, scoring].flatMap((r) => (r.status === "rejected" ? [errorMessage(r.reason)] : []));

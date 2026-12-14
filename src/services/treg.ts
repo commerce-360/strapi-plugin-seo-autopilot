@@ -1,5 +1,5 @@
 /**
- * DataForSEO v3, called directly or through Treg, which relays the same paths and bodies.
+ * SEO data requests through Treg. Keep the catalog route and endpoint paths as published.
  * Calls are billed; the cost of each response goes into the spend ledger.
  */
 import type { PluginContext } from "emdash";
@@ -7,10 +7,11 @@ import { cleanText } from "../lib/blocks";
 import { errorMessage, RateLimitError, requestJson, ServiceError, setCooldown } from "../lib/http";
 import type { AiVisibility, CitedFeature, Keyword, KeywordRecord, MonthMetrics, PageOutline, Serp, Settings, SharedKeyword } from "../types";
 import { checkBudget, recordSpend } from "./budget";
+import type { DraftImage } from "../lib/draft-image-types";
+import type { TregImageResult } from "./treg-image-types";
 
-const BASE = "https://api.dataforseo.com/v3";
 const TREG_BASE = "https://treg.to/call/dataforseo";
-const SERVICE = "DataForSEO";
+const SERVICE = "Treg";
 
 interface Task<T> {
 	id?: string;
@@ -27,29 +28,17 @@ interface Envelope<T> {
 	tasks?: Task<T>[];
 }
 
-/** Whether the chosen connection has its credentials. */
-export const hasDataForSeo = (s: Settings): boolean =>
-	s.dataforseoVia === "treg" ? Boolean(s.tregToken) : Boolean(s.dataforseoLogin && s.dataforseoPassword);
-
-/** Where to send a request, with the credentials of that connection only. */
-function connection(s: Settings): { base: string; headers: Record<string, string> } {
-	if (!hasDataForSeo(s)) {
-		const needs = s.dataforseoVia === "treg" ? "the Treg token" : "the login and API password";
-		throw new ServiceError(SERVICE, `add ${needs} in Settings`);
-	}
-	if (s.dataforseoVia === "treg") return { base: TREG_BASE, headers: { "X-Treg-Token": s.tregToken } };
-	const bytes = new TextEncoder().encode(`${s.dataforseoLogin}:${s.dataforseoPassword}`);
-	return { base: BASE, headers: { Authorization: `Basic ${btoa(String.fromCharCode(...bytes))}` } };
-}
+/** Whether a Treg token is configured. */
+export const hasTregToken = (s: Settings): boolean => Boolean(s.tregToken);
 
 /** POST with a body, GET without one. Returns the whole envelope after rate limit and account errors. */
 async function send<T>(ctx: PluginContext, settings: Settings, path: string, tasks?: object[], free = false, timeoutMs?: number) {
-	const { base, headers } = connection(settings);
+	if (!hasTregToken(settings)) throw new ServiceError(SERVICE, "add the Treg token in Settings");
 	// Reading results already paid for is always allowed.
 	if (!free && tasks) await checkBudget(ctx, settings, "usd");
-	const body = await requestJson<Envelope<T>>(ctx, SERVICE, `${base}${path}`, {
+	const body = await requestJson<Envelope<T>>(ctx, SERVICE, `${TREG_BASE}${path}`, {
 		method: tasks ? "POST" : "GET",
-		headers: { ...headers, "Content-Type": "application/json" },
+		headers: { "X-Treg-Token": settings.tregToken, "Content-Type": "application/json" },
 		...(tasks ? { body: JSON.stringify(tasks) } : {}),
 	}, { timeoutMs });
 	// GET responses repeat the cost of the task that was already recorded when posted.
@@ -74,19 +63,47 @@ const call = async <T>(ctx: PluginContext, settings: Settings, path: string, tas
 
 const locale = (s: Settings) => ({ location_code: s.locationCode, language_code: s.languageCode });
 
-interface KeywordData {
-	keyword: string;
-	keyword_info?: { search_volume?: number | null };
-	keyword_properties?: { keyword_difficulty?: number | null };
-	search_intent_info?: { main_intent?: string | null };
+export async function searchTregImages(ctx: PluginContext, settings: Settings, query: string): Promise<DraftImage[]> {
+	const result = await call<{ items?: TregImageResult[] | null }>(ctx, settings, "/serp/google/images/live/advanced", {
+		keyword: query.replaceAll("%", "%25").replaceAll("+", "%2B"),
+		...locale(settings),
+		device: "desktop",
+		depth: 20,
+	});
+	return (result?.items ?? []).flatMap((item) => {
+		if (item.type !== "images_search" || !item.source_url?.startsWith("https://") || !item.url?.startsWith("https://")) return [];
+		return [{ src: item.source_url, sourceUrl: item.url, title: cleanText(item.alt || item.title).slice(0, 150) }];
+	}).slice(0, 3);
 }
 
-const toKeyword = (item: KeywordData): Keyword => ({
-	keyword: item.keyword,
-	volume: item.keyword_info?.search_volume ?? null,
-	difficulty: item.keyword_properties?.keyword_difficulty ?? null,
-	intent: item.search_intent_info?.main_intent ?? null,
-});
+interface KeywordData {
+	keyword: string;
+	keyword_info?: {
+		search_volume?: number | null;
+		cpc?: number | null;
+		monthly_searches?: { year: number; month: number; search_volume?: number | null }[] | null;
+	};
+	keyword_properties?: { keyword_difficulty?: number | null };
+	search_intent_info?: { main_intent?: string | null };
+	serp_info?: { serp_item_types?: string[] | null } | null;
+}
+
+const toKeyword = (item: KeywordData): Keyword => {
+	const months = (item.keyword_info?.monthly_searches ?? [])
+		.map((m) => ({ month: `${m.year}-${String(m.month).padStart(2, "0")}`, volume: m.search_volume ?? 0 }))
+		.sort((a, b) => a.month.localeCompare(b.month))
+		.slice(-12);
+	const types = item.serp_info?.serp_item_types;
+	return {
+		keyword: item.keyword,
+		volume: item.keyword_info?.search_volume ?? null,
+		difficulty: item.keyword_properties?.keyword_difficulty ?? null,
+		intent: item.search_intent_info?.main_intent ?? null,
+		cpc: item.keyword_info?.cpc ?? null,
+		...(months.length ? { trend: months } : {}),
+		...(types ? { aiOverview: types.includes("ai_overview") } : {}),
+	};
+};
 
 export async function keywordSuggestions(ctx: PluginContext, s: Settings, seed: string): Promise<Keyword[]> {
 	const result = await call<{ seed_keyword_data?: KeywordData | null; items?: KeywordData[] | null }>(
@@ -139,10 +156,7 @@ export const contentGap = (ctx: PluginContext, s: Settings, competitor: string, 
 export const commonKeywords = (ctx: PluginContext, s: Settings, competitor: string, limit = 15) =>
 	intersection(ctx, s, competitor, true, limit);
 
-interface MetricsData extends KeywordData {
-	keyword_info?: { search_volume?: number | null; cpc?: number | null };
-	serp_info?: { serp_item_types?: string[] | null } | null;
-}
+type MetricsData = KeywordData;
 
 interface RankedItem {
 	keyword_data: MetricsData;
@@ -188,13 +202,14 @@ export function rankedRecords(items: RankedItem[], at: string): KeywordRecord[] 
 }
 
 /** Every keyword the domain ranks for, most searched first. Billed per row. */
-export async function rankedKeywords(ctx: PluginContext, s: Settings, limit: number, at: string): Promise<KeywordRecord[]> {
+export async function rankedKeywords(ctx: PluginContext, s: Settings, limit: number, at: string, keywords?: readonly string[]): Promise<KeywordRecord[]> {
 	if (!s.targetDomain) throw new ServiceError(SERVICE, "set the site URL in the CMS settings");
 	const result = await call<{ items?: RankedItem[] | null }>(ctx, s, "/dataforseo_labs/google/ranked_keywords/live", {
 		target: s.targetDomain,
 		...locale(s),
 		item_types: ["organic", "featured_snippet", "ai_overview_reference"],
 		limit,
+		...(keywords ? { filters: ["keyword_data.keyword", "in", keywords] } : {}),
 		order_by: ["keyword_data.keyword_info.search_volume,desc"],
 	});
 	return rankedRecords(result?.items ?? [], at);
@@ -286,6 +301,11 @@ const RANK_SCALE = { rank_scale: "one_hundred" };
 const backlinkCall = <T>(ctx: PluginContext, s: Settings, section: string, task: object) =>
 	call<T>(ctx, s, `/backlinks/${section}/live`, task);
 
+export async function domainRanks(ctx: PluginContext, s: Settings, targets: string[]) {
+	const result = await backlinkCall<{ items?: { target: string; rank?: number | null }[] | null }>(ctx, s, "bulk_ranks", { targets, ...RANK_SCALE });
+	return Object.fromEntries((result?.items ?? []).flatMap(({ target, rank }) => typeof rank === "number" ? [[target, rank]] : []));
+}
+
 export const backlinkSummary = (ctx: PluginContext, s: Settings) =>
 	backlinkCall<{ rank?: number; backlinks?: number; referring_domains?: number; broken_backlinks?: number }>(ctx, s, "summary", {
 		target: s.targetDomain,
@@ -363,7 +383,7 @@ export async function backlinkAnchors(ctx: PluginContext, s: Settings, limit = 5
 export async function backlinkHistory(ctx: PluginContext, s: Settings) {
 	const from = new Date();
 	from.setUTCMonth(from.getUTCMonth() - 11, 1);
-	const result = await backlinkCall<{
+	const history = (dateFrom?: string) => backlinkCall<{
 		items?: {
 			date?: string;
 			new_backlinks?: number;
@@ -371,7 +391,15 @@ export async function backlinkHistory(ctx: PluginContext, s: Settings) {
 			new_referring_domains?: number;
 			lost_referring_domains?: number;
 		}[] | null;
-	}>(ctx, s, "timeseries_new_lost_summary", { target: s.targetDomain, date_from: from.toISOString().slice(0, 10), group_range: "month" });
+	}>(ctx, s, "timeseries_new_lost_summary", {
+		target: s.targetDomain,
+		group_range: "month",
+		...(dateFrom ? { date_from: dateFrom } : {}),
+	});
+	const result = await history(from.toISOString().slice(0, 10)).catch((error: unknown) => {
+		if (!(error instanceof ServiceError) || !/\binvalid\b/i.test(error.message) || !/\bdate_from\b/i.test(error.message)) throw error;
+		return history();
+	});
 	return (result?.items ?? []).map((i) => ({
 		month: (i.date ?? "").slice(0, 7),
 		newDomains: i.new_referring_domains ?? 0,
@@ -453,7 +481,7 @@ export async function relatedKeywords(ctx: PluginContext, s: Settings, seed: str
 /** Domains that rank for the same keywords as ours. */
 export async function competitorDomains(ctx: PluginContext, s: Settings) {
 	if (!s.targetDomain) throw new ServiceError(SERVICE, "set the site URL in the CMS settings");
-	const result = await call<{ items?: { domain: string; intersections?: number }[] | null }>(
+	const result = await call<{ items?: { domain: string; intersections?: number; full_domain_metrics?: { organic?: { etv?: number | null } | null } | null }[] | null }>(
 		ctx,
 		s,
 		"/dataforseo_labs/google/competitors_domain/live",
@@ -461,7 +489,11 @@ export async function competitorDomains(ctx: PluginContext, s: Settings) {
 	);
 	return (result?.items ?? [])
 		.filter((item) => item.domain !== s.targetDomain)
-		.map((item) => ({ domain: item.domain, shared: item.intersections ?? 0 }));
+		.map((item) => ({
+			domain: item.domain,
+			shared: item.intersections ?? 0,
+			traffic: item.full_domain_metrics?.organic?.etv ?? null,
+		}));
 }
 
 interface SerpItem {
@@ -531,26 +563,14 @@ export async function postSerpTasks(ctx: PluginContext, s: Settings, tasks: { ta
 			// 20100: task created.
 			task.status_code === 20100 && task.id
 				? { id: task.id, error: "" }
-				: { id: "", error: `DataForSEO: ${task.status_code} ${task.status_message}` },
+				: { id: "", error: `Treg: ${task.status_code} ${task.status_message}` },
 		]),
 	);
 }
 
-/** Free lookup that proves a Treg token works. Treg does not share the DataForSEO balance. */
+/** Free lookup that checks the Treg token. */
 export async function tregCheck(ctx: PluginContext, s: Settings): Promise<void> {
 	await send(ctx, s, "/dataforseo_labs/google/available_history");
-}
-
-/** Free account lookup, used by the setup check. Direct connection only. */
-export async function accountBalance(ctx: PluginContext, s: Settings): Promise<number | null> {
-	const [user] = await results<{ money?: { balance?: number } }>(ctx, s, "/appendix/user_data");
-	return user?.money?.balance ?? null;
-}
-
-/** Direct connection only: Treg has no ready list, so its tasks are asked for one by one. */
-export async function readySerpTasks(ctx: PluginContext, s: Settings): Promise<Set<string>> {
-	const items = await results<{ id: string }>(ctx, s, "/serp/google/organic/tasks_ready");
-	return new Set(items.map((item) => item.id));
 }
 
 /** Null while the task is still in the queue. */
@@ -607,6 +627,7 @@ export async function startCrawl(ctx: PluginContext, s: Settings, maxPages: numb
 
 export interface CrawlPage {
 	url: string;
+	meta?: { htags?: Record<string, string[]>; images_size?: number; inbound_links_count?: number };
 	broken_links?: boolean;
 	duplicate_content?: boolean;
 	status_code?: number;
@@ -634,11 +655,13 @@ export async function crawlReport(ctx: PluginContext, s: Settings, id: string) {
 	const head = summary.result?.[0];
 	if (head?.crawl_progress !== "finished") return null;
 	// A section that cannot be read is skipped rather than losing the whole crawl.
+	let partial = false;
 	const section = async <T>(path: string, task: object): Promise<T[]> => {
 		try {
 			return (await call<{ items?: T[] | null }>(ctx, s, path, task))?.items ?? [];
 		} catch (error) {
 			if (error instanceof RateLimitError) throw error;
+			partial = true;
 			ctx.log.warn("Crawl section failed", { path, error: errorMessage(error) });
 			return [];
 		}
@@ -648,7 +671,7 @@ export async function crawlReport(ctx: PluginContext, s: Settings, id: string) {
 		section<CrawlLink>("/on_page/links", { id, limit: 200, filters: [["is_broken", "=", true]] }),
 		section<{ chain?: CrawlLink[] }>("/on_page/redirect_chains", { id, limit: 100 }),
 	]);
-	return { score: head.page_metrics?.onpage_score ?? null, pages, links, chains };
+	return { score: head.page_metrics?.onpage_score ?? null, pages, links, chains, partial };
 }
 
 async function instantPage(ctx: PluginContext, s: Settings, url: string): Promise<PageOutline | null> {
@@ -690,4 +713,67 @@ export function competitorUrls(result: Serp, s: Settings, count = 3): string[] {
 		.filter((item) => item.domain !== s.targetDomain)
 		.slice(0, count)
 		.map((item) => item.url);
+}
+
+interface ContentItem {
+	url?: string;
+	domain?: string;
+	main_domain?: string;
+	url_rank?: number | null;
+	page_types?: string[] | null;
+	fetch_time?: string | null;
+	content_info?: {
+		title?: string | null;
+		main_title?: string | null;
+		author?: string | null;
+		snippet?: string | null;
+		date_published?: string | null;
+		connotation_types?: { positive?: number | null; negative?: number | null; neutral?: number | null } | null;
+	} | null;
+}
+
+/** A page that cites a brand term, as Treg Content Analysis reports it. */
+export interface ContentCitation {
+	url: string;
+	domain: string;
+	title: string;
+	author: string;
+	snippet: string;
+	publishedAt: string;
+	fetchedAt: string;
+	rank: number;
+	pageTypes: string[];
+	sentiments: { positive: number; negative: number; neutral: number };
+}
+
+/** The newest pages that cite `term`, with the model's reading of their sentiment. Billed per row. */
+export async function contentCitations(ctx: PluginContext, s: Settings, term: string, limit: number): Promise<ContentCitation[]> {
+	const result = await call<{ items?: ContentItem[] | null }>(ctx, s, "/content_analysis/search/live", {
+		keyword: term,
+		search_mode: "as_is",
+		limit,
+		order_by: ["content_info.date_published,desc"],
+	});
+	return (result?.items ?? []).flatMap((item) => {
+		const info = item.content_info;
+		if (!item.url || !info) return [];
+		return [
+			{
+				url: item.url,
+				domain: item.main_domain ?? item.domain ?? new URL(item.url).hostname,
+				title: info.title ?? info.main_title ?? "",
+				author: info.author ?? "",
+				snippet: info.snippet ?? "",
+				publishedAt: info.date_published ?? "",
+				fetchedAt: item.fetch_time ?? "",
+				rank: item.url_rank ?? 0,
+				pageTypes: item.page_types ?? [],
+				sentiments: {
+					positive: info.connotation_types?.positive ?? 0,
+					negative: info.connotation_types?.negative ?? 0,
+					neutral: info.connotation_types?.neutral ?? 0,
+				},
+			},
+		];
+	});
 }

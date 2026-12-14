@@ -26,6 +26,7 @@ export interface DraftFacts {
 	title: string;
 	description: string;
 	body: unknown;
+	missingRequiredImage?: boolean;
 	keyword: string;
 	/** Our domain, to tell internal links from outside ones. */
 	domain: string;
@@ -36,6 +37,7 @@ export interface DraftFacts {
 /** Why a draft is not fit to publish unattended. Empty when it is. */
 export function publishProblems(facts: DraftFacts): string[] {
 	const problems: string[] = [];
+	if (facts.missingRequiredImage) problems.push("Add an image before auto-publishing");
 	const text = bodyToText(facts.body);
 	const words = text.split(/\s+/).filter(Boolean).length;
 	if (/\[source needed\]/i.test(text)) problems.push("Has claims marked [source needed]");

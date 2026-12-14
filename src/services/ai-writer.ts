@@ -4,6 +4,8 @@ import { cleanText, outlineSummary, parseBlocks, restrictLinks, slugify, toMarkd
 import { store } from "../lib/store";
 import type { Brief, DraftBlock, Job, PageRef, Settings } from "../types";
 import { array, complete, object, string } from "./llm";
+import { evidenceText } from "./writer-evidence";
+import type { WriterEvidence } from "./writer-types";
 import { getProfile, profileText } from "./profile";
 
 export const UNTRUSTED_NOTE =
@@ -41,10 +43,11 @@ export async function writeBrief(
 	ctx: PluginContext,
 	s: Settings,
 	job: Job,
+	evidence: WriterEvidence[] = [],
 ): Promise<{ brief: Brief; links: PageRef[]; linkFrom: NonNullable<Job["linkFrom"]> }> {
 	const sections = Math.min(job.sections ?? DEFAULT_SECTIONS, MAX_SECTIONS);
 	const published = job.links ?? [];
-	const brief = await complete<Brief & { internalLinks: string[]; linkFrom: { url: string; reason: string }[] }>(ctx, s, {
+	const brief = await complete<Omit<Brief, "outline"> & { outline: { heading: string; points: string[]; evidenceIds: string[] }[]; internalLinks: string[]; linkFrom: { url: string; reason: string }[] }>(ctx, s, {
 		system: `You are an SEO content strategist. Write in language "${s.languageCode}". ${UNTRUSTED_NOTE}`,
 		maxTokens: 4000,
 		schema: object({
@@ -54,7 +57,7 @@ export async function writeBrief(
 			slug: string,
 			intent: string,
 			entities: array(string),
-			outline: array(object({ heading: string, points: array(string) })),
+			outline: array(object({ heading: string, points: array(string), evidenceIds: array(string) })),
 			internalLinks: array(string),
 			linkFrom: array(object({ url: string, reason: string })),
 		}),
@@ -66,6 +69,7 @@ seoTitle is at most 60 characters, metaDescription at most 155.
 internalLinks: the URLs of 3 to 5 of our published pages that the article should link to, taken exactly from the list below.
 linkFrom: up to 5 of those published pages that should add a link to this new article, each with a short reason.
 Both are empty when the list is empty.
+For each section, evidenceIds lists up to three IDs from the first-party excerpts that directly support its points. Leave it empty when there is no support.
 ${profileText(await getProfile(ctx))}
 ${await guidelineText(ctx)}
 Our published pages:
@@ -75,6 +79,8 @@ Keyword cluster: ${job.cluster.map((k) => `${k.keyword} (${k.volume ?? "?"})`).j
 People also ask: ${job.serp?.questions.join("; ") ?? ""}
 Competitors:
 ${outlineSummary(job.pages ?? [])}
+First-party excerpts:
+${evidenceText(evidence)}
 </data>`,
 	});
 	const outline = brief.outline.slice(0, sections);
@@ -88,7 +94,11 @@ ${outlineSummary(job.pages ?? [])}
 			slug: slugify(brief.slug || job.keyword),
 			intent: cleanText(brief.intent),
 			entities: brief.entities.map(cleanText).filter(Boolean),
-			outline,
+			outline: outline.map(({ heading, points, evidenceIds }) => ({
+				heading,
+				points,
+				evidence: [...new Set(evidenceIds)].slice(0, 3).flatMap((id) => evidence.find((item) => item.id === id) ?? []),
+			})),
 		},
 		links: [...new Set(brief.internalLinks)].flatMap((url) => byUrl.get(url) ?? []).slice(0, 5),
 		linkFrom: brief.linkFrom
@@ -106,11 +116,13 @@ export async function writeSection(ctx: PluginContext, s: Settings, job: Job, in
 	const section = brief.outline[index]!;
 	const links = job.links ?? [];
 	const sources = (job.pages ?? []).map((p) => ({ title: p.title, url: p.url }));
-	const result = await complete<{ blocks: unknown }>(ctx, s, {
+	const offerImage = job.imagePrompts && (index === 0 || index < brief.outline.length - 1) &&
+		(job.blocks ?? []).filter((block) => block.type === "image-placeholder").length < 2;
+	const result = await complete<{ blocks: unknown; imagePrompt?: string }>(ctx, s, {
 		model: s.writerModel,
 		system: `You are an expert writer. Write in language "${s.languageCode}". Plain text only: no HTML and no Markdown inside block text, except links written as [anchor](url) using only the URLs given. Do not invent statistics, quotes, prices or product facts. When a claim comes from a source page, link that page. When a claim needs a source you do not have, end the sentence with "[source needed]". ${UNTRUSTED_NOTE}`,
 		maxTokens: 3000,
-		schema: object({ blocks: BLOCKS_SCHEMA }),
+		schema: object({ blocks: BLOCKS_SCHEMA, ...(offerImage ? { imagePrompt: string } : {}) }),
 		user: `Article: "${brief.title}". Search intent: ${brief.intent}. Primary keyword: "${job.keyword}".
 All sections: ${brief.outline.map((o) => o.heading).join(" | ")}
 Format: ${FORMATS[job.format ?? "article"]}.
@@ -119,6 +131,7 @@ Write ONLY section ${index + 1}: "${section.heading}", about 200-300 words. Star
 Open with the answer, use short paragraphs, and do not repeat what earlier sections said.
 End of the previous section: ${toMarkdown(job.blocks ?? []).slice(-600) || "(this is the first section)"}
 Points to cover: ${section.points.join("; ")}
+${offerImage ? `Set imagePrompt to a short description of a relevant illustration, using concrete words suitable for an image search. ${index > 0 ? "Leave it empty if no image would help. " : ""}Do not put image instructions in the article prose.` : ""}
 Relevant entities: ${brief.entities.join(", ")}
 Internal links: use each of these once across the whole article, where it fits naturally. Already used ones must not repeat.
 ${pageList(links.filter((l) => !toMarkdown(job.blocks ?? []).includes(`](${l.url})`))) || "(none left)"}
@@ -126,11 +139,17 @@ ${profileText(await getProfile(ctx))}
 ${await guidelineText(ctx)}
 <data>
 People also ask: ${job.serp?.questions.join("; ") ?? ""}
-Source pages:
+Competitor outlines (use for coverage only):
 ${outlineSummary(job.pages ?? [])}
+Supporting excerpts for this section:
+${evidenceText(section.evidence ?? [])}
 </data>`,
 	});
-	const blocks = restrictLinks(parseBlocks(result.blocks), [...links, ...sources].map((p) => p.url));
+	const blocks = restrictLinks(parseBlocks(result.blocks), [...links, ...sources, ...(section.evidence ?? [])].map((p) => p.url));
 	if (!blocks.length) throw new Error(`Section "${section.heading}" came back empty`);
+	const imagePrompt = offerImage
+		? (cleanText(result.imagePrompt) || (index === 0 ? cleanText(brief.title) : "")).replace(/[\[\]]/g, "").trim().slice(0, 200)
+		: "";
+	if (imagePrompt) blocks.push({ type: "image-placeholder", id: `visual-${index + 1}`, text: imagePrompt });
 	return blocks;
 }

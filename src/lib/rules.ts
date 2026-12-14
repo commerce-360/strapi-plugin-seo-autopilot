@@ -42,19 +42,19 @@ export const ESTIMATE_TEXT =
 	"Estimated clicks are extra clicks a month, from typical click rates by position: reaching position 3 on a page we improve, position 5 with a new page. Rows are ordered by those clicks weighted by relevance, intent and, where it applies, difficulty.";
 
 export const RULES: Record<Rule, RuleInfo> = {
-	low_hanging: { group: "content", tab: "quick", title: "Low-hanging fruit", text: "We rank 4 to 15. One row per page.", source: "GSC + DFS" },
-	serp_feature: { group: "content", tab: "quick", title: "AI Overviews and snippets", text: "We rank 2 to 8 and the AI Overview or featured snippet does not cite us.", source: "DFS" },
+	low_hanging: { group: "content", tab: "quick", title: "Low-hanging fruit", text: "We rank 4 to 15. One row per page.", source: "GSC + Treg" },
+	serp_feature: { group: "content", tab: "quick", title: "AI Overviews and snippets", text: "We rank 2 to 8 and the AI Overview or featured snippet does not cite us.", source: "Treg" },
 	low_ctr: { group: "content", tab: "quick", title: "Low click rate", text: "First page, but the click rate is under half the usual rate for the position.", source: "GSC" },
 	declining: { group: "content", tab: "quick", title: "Declining traffic", text: "Clicks down 30% or more against the last 28 days or six months ago.", source: "GSC" },
-	easy_win: { group: "content", tab: "gaps", title: "Easy wins", text: "Difficulty under 30, 50 or more searches, near our topics, and no page of ours ranks.", source: "DFS + AI" },
-	gap: { group: "content", tab: "gaps", title: "Content gap", text: "A competitor ranks and we do not.", source: "DFS" },
-	ai_uncited: { group: "content", tab: "gaps", title: "Missing from AI answers", text: "A buyer question gets an AI answer that does not cite us.", source: "DFS" },
+	easy_win: { group: "content", tab: "gaps", title: "Easy wins", text: "Difficulty under 30, 50 or more searches, near our topics, and no page of ours ranks.", source: "Treg + AI" },
+	gap: { group: "content", tab: "gaps", title: "Content gap", text: "A competitor ranks and we do not.", source: "Treg" },
+	ai_uncited: { group: "content", tab: "gaps", title: "Missing from AI answers", text: "A buyer question gets an AI answer that does not cite us.", source: "Treg" },
 	stale: { group: "content", tab: "issues", title: "Stale pages", text: "Not updated for six months and under 10 clicks in 28 days.", source: "Content + GSC" },
 	cannibalization: { group: "content", tab: "issues", title: "Cannibalization", text: "One query is split across two or more of our pages.", source: "GSC" },
 	internal_link: { group: "links", tab: "quick", title: "Internal link opportunities", text: "A page mentions another page's top query and does not link to it.", source: "Content + GSC" },
 	generic_anchor: { group: "links", tab: "issues", title: "Generic link text", text: "Internal links with text such as \"click here\" or \"read more\".", source: "Content" },
-	link_intersect: { group: "links", tab: "gaps", title: "Link intersect", text: "Domains that link to two or more competitors and not to us.", source: "DFS", backlinks: true },
-	broken_backlink: { group: "links", tab: "issues", title: "Broken backlinks", text: "Links from other sites to a page of ours that fails.", source: "DFS", backlinks: true },
+	link_intersect: { group: "links", tab: "gaps", title: "Link intersect", text: "Domains that link to two or more competitors and not to us.", source: "Treg", backlinks: true },
+	broken_backlink: { group: "links", tab: "issues", title: "Broken backlinks", text: "Links from other sites to a page of ours that fails.", source: "Treg", backlinks: true },
 	critical: { group: "technical", tab: "issues", title: "Critical issues", text: "Errors found by the audit.", source: "Audit" },
 	not_indexed: { group: "technical", tab: "issues", title: "Not indexed", text: "Published posts Google has not indexed.", source: "GSC" },
 };
@@ -71,7 +71,7 @@ export type Action = { label: string } & (
 export interface Metrics {
 	/** Keywords the row covers, when it groups several. */
 	count?: number;
-	/** DataForSEO monthly searches. */
+	/** Treg monthly searches. */
 	searches?: number | null;
 	/** Search Console, last 28 days. */
 	impressions?: number | null;

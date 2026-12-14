@@ -1,297 +1,261 @@
-import { Badge, Button, Meter, Tabs } from "@cloudflare/kumo";
-import { useEffect, useState, type ReactNode } from "react";
-import { number, position } from "../../lib/format";
-import type { KeywordRow } from "../../lib/keywords";
-import { RULES, TABS, topOpportunities, type Tab } from "../../lib/rules";
-import type { Rate, Views } from "../../views";
+import { ChartLineUpIcon, ChatsIcon, LightbulbIcon, MagnifyingGlassIcon, SparkleIcon, TrendUpIcon, TrophyIcon, WarningIcon } from "@phosphor-icons/react";
+import { useEffect } from "react";
+import { compact, day, number, percent } from "../../lib/format";
+import { bucket, change, periodStart, totals, windows } from "../../lib/dash";
+import type { HistoryRow } from "../../types";
+import type { MentionRow, Views } from "../../views";
 import { goTo, useView, type Run } from "../api";
-import { BandsChart, TrafficChart } from "../charts";
-import { Profile } from "../profile";
-import { ActionButton, Actions, Card, Count, DataTable, Note, Page, PageLink, Source } from "../ui";
+import { Donut, Lines, Spark } from "../charts";
+import { Delta, Kpi, NoData, Pill, PlatformIcon, Section, TONES, type Tone } from "../kit";
+import { useDash } from "../range";
+import { Page, PageLink, Source } from "../ui";
+import { TopQueries } from "./overview-queries";
 
-interface Props {
-	data: Views["overview"];
-	busy: string;
-	run: Run;
-}
+type Data = Views["home"];
 
 export function Overview() {
-	const { data, error, busy, run } = useView("overview");
+	const { data, error, busy, run } = useView("home");
 	// First use starts in the setup guide.
 	const setUp = data?.setupFinished === false;
 	useEffect(() => {
 		if (setUp) goTo("setup");
 	}, [setUp]);
 	return (
-		<Page data={setUp ? undefined : data} error={error}>
-			{(data) => {
-				const props = { data, busy, run };
-				return (
-					<>
-						<Profile profile={data.profile} newPosts={data.newPosts} busy={busy} run={run} />
-						<div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-							<Audit {...props} />
-							<Keywords {...props} />
-							<Intents {...props} />
-							<Visibility {...props} />
-							<Competitors {...props} />
-							{data.backlinks !== undefined && <BacklinkCard {...props} />}
-						</div>
-						<Positions {...props} />
-						<Opportunities {...props} />
-						<div>
-							<Button variant="secondary" onClick={() => goTo("setup")}>Run setup again</Button>
-						</div>
-					</>
-				);
-			}}
+		<Page range data={setUp ? undefined : data} error={error}>
+			{(data) => <Home data={data} busy={busy} run={run} />}
 		</Page>
 	);
 }
 
-/** One scorecard: a title with its source, the figures, and a link to the full page. */
-function Score({ title, source, page, link, children }: { title: string; source?: string; page: string; link: string; children: ReactNode }) {
-	return (
-		<Card>
-			<div className="flex items-center justify-between gap-2">
-				<h2 className="text-base font-medium text-kumo-default">{title}</h2>
-				{source && <Source>{source}</Source>}
-			</div>
-			<div className="flex flex-1 flex-col gap-3">{children}</div>
-			<div>
-				<PageLink page={page}>{link}</PageLink>
-			</div>
-		</Card>
-	);
+/** Monthly rows of one source: Search Console once it has two months, else Treg. */
+function monthly(history: HistoryRow[]): HistoryRow[] {
+	const gsc = history.filter((r) => r.source === "gsc");
+	return gsc.length >= 2 ? gsc : history.filter((r) => r.source === "dfs").length ? history.filter((r) => r.source === "dfs") : gsc;
 }
 
-const Big = ({ value, label }: { value: ReactNode; label: string }) => (
-	<div className="flex flex-col">
-		<span className="text-2xl font-semibold text-kumo-default">{value}</span>
-		<span className="text-xs text-kumo-subtle">{label}</span>
-	</div>
-);
+function Home({ data, busy, run }: { data: Data; busy: string; run: Run }) {
+	const { days, compare } = useDash();
+	const win = windows(data.daily, days);
+	const now = totals(win.current);
+	const before = totals(win.previous);
+	const canCompare = compare && win.complete;
+	const hasSearch = data.daily.length > 0;
 
-const Line = ({ label, children }: { label: ReactNode; children: ReactNode }) => (
-	<div className="flex justify-between gap-4 text-sm">
-		<span className="min-w-0 truncate text-kumo-subtle">{label}</span>
-		<span className="shrink-0 font-medium text-kumo-default">{children}</span>
-	</div>
-);
+	const months = monthly(data.history);
+	const top3 = months.at(-1);
+	const top3Before = months.at(-2);
+	const visibleMonths = months.filter((m) => m.month >= periodStart(days).slice(0, 7));
 
-function Audit({ data: { health, issues }, busy, run }: Props) {
-	const levels = ([["onpage", "On-page"], ["crawl", "Crawl"], ["speed", "Speed"]] as const).filter(([level]) => health[level]);
-	return (
-		<Score title="Site audit" page="audit" link="Fix issues">
-			{levels.length ? (
-				<>
-					{levels.map(([level, label]) => (
-						<Meter key={level} label={label} value={health[level]!.score} max={100} customValue={`${health[level]!.score} / 100`} />
-					))}
-					<div className="flex gap-6">
-						<Big value={number(issues.errors)} label="errors" />
-						<Big value={number(issues.warnings)} label="warnings" />
-					</div>
-				</>
-			) : (
-				<>
-					<Note>Not run yet. The on-page check is free.</Note>
-					<div>
-						<ActionButton id="onpage_run" busy={busy} run={run}>Run audit</ActionButton>
-					</div>
-				</>
-			)}
-		</Score>
-	);
-}
+	const start = periodStart(days);
+	const previousStart = periodStart(2 * days);
+	const mentionNow = data.mentions.dates.filter((date) => date >= start).length;
+	const mentionBefore = data.mentions.dates.filter((date) => date >= previousStart && date < start).length;
+	const aiShare = data.ai.shown ? data.ai.cited / data.ai.shown : null;
 
-const Movers = ({ title, rows }: { title: string; rows: KeywordRow[] }) =>
-	rows.length ? (
-		<div className="flex flex-col gap-1">
-			<span className="text-xs text-kumo-subtle">{title}</span>
-			{rows.map((row) => (
-				<Line key={row.keyword} label={row.keyword}>
-					<span className={row.change! > 0 ? "text-kumo-success" : "text-kumo-danger"}>
-						{row.change! > 0 ? "+" : ""}
-						{row.change!.toFixed(1)}
-					</span>{" "}
-					at {position(row.position)}
-				</Line>
-			))}
-		</div>
-	) : null;
-
-function Keywords({ data: { keywords } }: Props) {
-	return (
-		<Score title="Keywords" source={keywords.source === "gsc" ? "GSC" : keywords.source ? "DFS" : undefined} page="keywords" link="See keywords">
-			{keywords.source ? (
-				<>
-					<div className="flex gap-6">
-						<Big value={<Count value={keywords.total} />} label="organic keywords" />
-						<Big value={<Count value={keywords.traffic} />} label={keywords.source === "gsc" ? "clicks, 28 days" : "estimated visits a month"} />
-					</div>
-					<Movers title="Moved up" rows={keywords.up} />
-					<Movers title="Moved down" rows={keywords.down} />
-				</>
-			) : (
-				<Note>Connect Search Console and sync, or refresh keywords.</Note>
-			)}
-		</Score>
-	);
-}
-
-function Intents({ data: { keywords } }: Props) {
-	const known = keywords.intents.some((i) => i.keywords);
-	return (
-		<Score title="Search intents" source="DFS" page="keywords" link="Filter by intent">
-			{known ? (
-				<div className="flex flex-col gap-1">
-					<Line label="Intent">Keywords · clicks</Line>
-					{keywords.intents.map((i) => (
-						<Line key={i.intent} label={i.intent}>
-							{number(i.keywords)} · {number(i.clicks)}
-						</Line>
-					))}
-				</div>
-			) : (
-				<Note>Refresh keywords to see what searchers are after.</Note>
-			)}
-		</Score>
-	);
-}
-
-const share = (rate: Rate) => (rate.checked ? `${rate.cited} of ${rate.checked}` : "—");
-
-function Visibility({ data: { ai } }: Props) {
-	return (
-		<Score title="AI visibility" source="DFS" page="visibility" link="See AI answers">
-			<Line label="Tracked keywords citing us in AI Overviews">{share(ai.tracked)}</Line>
-			<Line label="Buyer questions citing us, Google">{share(ai.google)}</Line>
-			<Line label="Buyer questions citing us, ChatGPT">{share(ai.chatgpt)}</Line>
-			{ai.domains.length > 0 && (
-				<div className="flex flex-col gap-1">
-					<span className="text-xs text-kumo-subtle">Most cited domains</span>
-					{ai.domains.map((d) => (
-						<Line key={d.domain} label={d.domain}>{d.answers}</Line>
-					))}
-				</div>
-			)}
-		</Score>
-	);
-}
-
-function Competitors({ data: { competitors, domain, targetDomain } }: Props) {
-	const own = domain?.history.at(-1);
-	return (
-		<Score title="Competitors" source="DFS" page="competitors" link="Compare">
-			{competitors.length ? (
-				<>
-					<Line label={`${targetDomain} (you)`}>{own ? `${number(own.traffic)} visits` : "—"}</Line>
-					{competitors.map((c) => (
-						<div key={c.domain} className="flex flex-col">
-							<Line label={c.domain}>{c.history.length ? `${number(c.history.at(-1)!.traffic)} visits` : "—"}</Line>
-							<span className="text-xs text-kumo-subtle">
-								{number(c.commonCount)} shared keywords, {number(c.gapCount)} we miss
-							</span>
-						</div>
-					))}
-				</>
-			) : (
-				<Note>Add up to three competitors to compare.</Note>
-			)}
-		</Score>
-	);
-}
-
-function BacklinkCard({ data: { backlinks } }: Props) {
-	const latest = backlinks?.monthly.at(-1);
-	return (
-		<Score title="Backlinks" source="DFS" page="backlinks" link="See backlinks">
-			{backlinks?.summary ? (
-				<>
-					<div className="flex gap-6">
-						<Big value={<Count value={backlinks.summary.referringDomains} />} label="referring domains" />
-						<Big value={<Count value={backlinks.summary.backlinks} />} label="backlinks" />
-					</div>
-					{latest && (
-						<Line label={`Domains in ${latest.month}`}>
-							+{latest.newDomains} / -{latest.lostDomains}
-						</Line>
-					)}
-				</>
-			) : (
-				<Note>{backlinks ? "The summary is not available on this connection." : "Not fetched yet."}</Note>
-			)}
-		</Score>
-	);
-}
-
-function Positions({ data: { keywords, competitors, domain }, busy, run }: Props) {
-	const [source, setSource] = useState("");
-	const sources = [...new Set(keywords.history.map((r) => r.source))];
-	const shown = sources.find((s) => s === source) ?? (sources.includes("gsc") && keywords.history.filter((r) => r.source === "gsc").length > 1 ? "gsc" : sources.includes("dfs") ? "dfs" : "gsc");
+	const kpi = (tone: Tone) => ({ tone });
 	return (
 		<>
-			<Card title="Keywords by position">
-				{sources.length > 1 && (
-					<Tabs
-						value={shown}
-						onValueChange={setSource}
-						tabs={[
-							{ value: "gsc", label: "Search Console" },
-							{ value: "dfs", label: "DataForSEO" },
-						]}
-					/>
-				)}
-				<BandsChart history={keywords.history.filter((r) => r.source === shown)} />
-				<Note>
-					{shown === "gsc"
-						? "Our queries, one snapshot per month from the daily sync."
-						: "DataForSEO estimate, including past months once keywords are refreshed."}
-				</Note>
-				{!sources.length && (
-					<div>
-						<ActionButton id="sync_now" busy={busy} run={run}>Sync Search Console</ActionButton>
-					</div>
-				)}
-			</Card>
-			{competitors.length > 0 && (
-				<Card title="Estimated traffic against competitors">
-					<TrafficChart
-						domains={[
-							...(domain ? [{ name: "You", history: domain.history }] : []),
-							...competitors.map((c) => ({ name: c.domain, history: c.history })),
-						]}
-					/>
-				</Card>
-			)}
+			<div className="sa-grid4">
+				<Kpi
+					{...kpi("blue")}
+					icon={MagnifyingGlassIcon}
+					label="Organic traffic"
+					value={hasSearch ? compact(now.clicks) : "—"}
+					delta={hasSearch && canCompare ? <Delta value={change(now.clicks, before.clicks)} /> : undefined}
+					note={hasSearch ? `Clicks, last ${days} days` : "Connect Search Console in Settings"}
+					chart={<Spark values={bucket(win.current.map((r) => r.clicks))} color={TONES.blue} name="Clicks" />}
+					onClick={() => goTo("performance")}
+				/>
+				<Kpi
+					{...kpi("green")}
+					icon={SparkleIcon}
+					label="AI Overview presence"
+					value={aiShare === null ? "—" : percent(aiShare)}
+					note={data.ai.shown ? `Cited in ${data.ai.cited} of ${data.ai.shown} AI Overviews` : "Needs Treg keyword data"}
+					onClick={() => goTo("visibility")}
+				/>
+				<Kpi
+					{...kpi("purple")}
+					icon={TrophyIcon}
+					label="Top 3 rankings"
+					value={top3 ? compact(top3.bands[0]) : "—"}
+					delta={top3 && top3Before && compare ? <Delta value={change(top3.bands[0], top3Before.bands[0])} /> : undefined}
+					note={top3 ? `Keywords at position 1 to 3, ${top3.month}` : "Sync Search Console or refresh keywords"}
+					chart={<Spark values={visibleMonths.map((m) => m.bands[0])} color={TONES.purple} name="Keywords" />}
+					onClick={() => goTo("keywords")}
+				/>
+				<Kpi
+					{...kpi("orange")}
+					icon={ChatsIcon}
+					label="Brand mentions"
+					value={data.mentions.total ? compact(mentionNow) : "—"}
+					delta={data.mentions.total && compare ? <Delta value={change(mentionNow, mentionBefore)} /> : undefined}
+					note={data.mentions.total ? `Last ${days} days, ${number(data.mentions.total)} stored` : data.mentions.configured ? "Refresh mentions on Comments" : "Needs Treg"}
+					onClick={() => goTo("comments")}
+				/>
+			</div>
+
+			<div className="sa-split">
+				<Trend data={data} />
+				<Visibility data={data} share={aiShare} />
+			</div>
+
+			<TopQueries data={data} busy={busy} run={run} />
+			<div className="sa-duo">
+				<Insights data={data} />
+				<Recent data={data} start={start} />
+			</div>
 		</>
 	);
 }
 
-function Opportunities({ data: { opportunities }, busy, run }: Props) {
-	const [tab, setTab] = useState<Tab>("quick");
-	const rows = topOpportunities(opportunities, tab);
+function Trend({ data }: { data: Data }) {
+	const { days, compare } = useDash();
+	const win = windows(data.daily, days);
+	const dates = win.current.map((r) => r.date);
 	return (
-		<Card title="Top opportunities">
-			<Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} tabs={Object.entries(TABS).map(([value, label]) => ({ value, label }))} />
-			<DataTable
-				empty="Nothing here yet. Connect Search Console, run the audit, refresh keywords or add a competitor."
-				columns={["Why", "What", "Details", "Est. clicks", "Action"]}
-				rows={rows.map((row) => ({
-					key: row.key,
-					cells: [
-						<Badge variant={row.rule === "critical" || row.rule === "declining" ? "error" : "secondary"}>{RULES[row.rule].title}</Badge>,
-						row.subject,
-						row.detail,
-						row.gain ? `+${number(row.gain)}` : "—",
-						<Actions actions={row.actions} busy={busy} run={run} />,
-					],
-				}))}
-			/>
-			<div>
-				<PageLink page="opportunities">All opportunities</PageLink>
-			</div>
-		</Card>
+		<Section
+			icon={ChartLineUpIcon}
+			title="Performance trend"
+			action={data.syncedAt ? <span className="sa-muted">Synced {day(data.syncedAt)}</span> : undefined}
+		>
+			{data.daily.length ? (
+				<>
+					<Lines
+						x={dates}
+						format={number}
+						rightFormat={compact}
+						series={[
+							{ name: "Organic clicks", color: TONES.blue, data: win.current.map((r) => r.clicks), fill: true },
+							{ name: "Impressions", color: TONES.gray, data: win.current.map((r) => r.impressions), right: true },
+							...(compare && win.complete
+								? [{ name: "Clicks, previous period", color: TONES.blue, data: win.previous.map((r) => r.clicks), dashed: true }]
+								: []),
+						]}
+					/>
+					<span className="sa-muted">
+						<Source>GSC</Source> Measured clicks and impressions per day. Impressions use the right axis. AI Overview mentions have no daily history.
+					</span>
+				</>
+			) : (
+				<NoData>
+					No Search Console data yet. Connect it in <PageLink page="settings">Settings</PageLink>, then sync.
+				</NoData>
+			)}
+		</Section>
 	);
 }
+
+function Visibility({ data, share }: { data: Data; share: number | null }) {
+	const { ai } = data;
+	return (
+		<Section icon={SparkleIcon} tone="purple" title="AEO visibility">
+			{ai.shown ? (
+				<>
+					<Donut
+						center={percent(share!)}
+						sub="in AI Overviews"
+						parts={[
+							{ name: "Cites us", value: ai.cited, color: TONES.green },
+							{ name: "Shown without us", value: ai.shown - ai.cited, color: "#d1d5db" },
+						]}
+					/>
+					<div className="sa-stack" style={{ gap: 8 }}>
+						<Row color={TONES.green} label="In AI Overview" value={percent(share!)} />
+						<Row color="#d1d5db" label="Not in AI Overview" value={percent(1 - share!)} />
+					</div>
+					<div className="sa-banner" style={{ "--tone": TONES.green } as React.CSSProperties}>
+						<TrendUpIcon size={18} />
+						<span>
+							Your site is cited in {ai.cited} of {ai.shown} AI Overviews among {ai.known} keywords checked. <Source>Treg</Source>
+						</span>
+					</div>
+				</>
+			) : (
+				<NoData>
+					No AI Overview data. Refresh keywords under <PageLink page="research">Keyword research</PageLink> (billed) to see where AI Overviews cite you.
+				</NoData>
+			)}
+		</Section>
+	);
+}
+
+const Row = ({ color, label, value }: { color: string; label: string; value: string }) => (
+	<div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+		<i style={{ width: 8, height: 8, borderRadius: 99, background: color }} />
+		<span style={{ flex: 1 }}>{label}</span>
+		<strong>{value}</strong>
+	</div>
+);
+
+function Insights({ data }: { data: Data }) {
+	const icons = { success: [TrendUpIcon, "green"], info: [LightbulbIcon, "orange"], warning: [WarningIcon, "red"] } as const;
+	return (
+		<Section icon={SparkleIcon} tone="purple" title="AI Overview insights" action={<PageLink page="visibility">View details →</PageLink>}>
+			{data.insights.length ? (
+				<ul className="sa-list">
+					{data.insights.map((item) => {
+						const [Icon, tone] = icons[item.tone];
+						return (
+							<li key={item.title} style={{ "--tone": TONES[tone] } as React.CSSProperties}>
+								<span className="sa-icon bg-transparent" style={{ backgroundColor: 'transparent', padding: 0 }}>
+									<Icon size={16} weight="fill" />
+								</span>
+								<div className="sa-grow">
+									<div className="sa-title">{item.title}</div>
+									<div className="sa-muted">{item.text}</div>
+									{item.page && <PageLink page={item.page}>{item.link ?? "Open"}</PageLink>}
+								</div>
+							</li>
+						);
+					})}
+				</ul>
+			) : (
+				<NoData>Insights appear once there is Search Console, keyword or audit data.</NoData>
+			)}
+		</Section>
+	);
+}
+
+export const SENTIMENT_TONE = { positive: "green", neutral: "gray", negative: "red" } as const;
+
+export function MentionLine({ m }: { m: MentionRow }) {
+	return (
+		<li>
+			<PlatformIcon platform={m.platform} />
+			<div className="sa-grow">
+				<div className="sa-clamp" style={{ WebkitLineClamp: 2 }}>“{m.snippet || m.title}”</div>
+				<div className="sa-muted">
+					{m.platform} · {day(m.publishedAt)}
+				</div>
+			</div>
+			<Pill tone={SENTIMENT_TONE[m.sentiment]}>{m.sentiment[0]!.toUpperCase() + m.sentiment.slice(1)}</Pill>
+		</li>
+	);
+}
+
+function Recent({ data, start }: { data: Data; start: string }) {
+	const recent = data.mentions.recent.filter((mention) => mention.publishedAt >= start);
+	return (
+		<Section icon={ChatsIcon} tone="orange" title="Recent brand mentions">
+			{recent.length ? (
+				<ul className="sa-list">
+					{recent.map((m) => (
+						<MentionLine key={m.id} m={m} />
+					))}
+				</ul>
+			) : (
+				<NoData>
+					{data.mentions.configured ? (
+						<>
+							No mentions in this period. Open <PageLink page="comments">Brand mentions</PageLink> and refresh.
+						</>
+					) : (
+						"Brand mentions need a Treg connection in Settings."
+					)}
+				</NoData>
+			)}
+		</Section>
+	);
+}
+

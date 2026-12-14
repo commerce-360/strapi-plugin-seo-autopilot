@@ -3,7 +3,7 @@ import type { PluginContext } from "emdash";
 import { errorMessage, ServiceError } from "../lib/http";
 import { loadSettings } from "../lib/settings";
 import type { Settings } from "../types";
-import { accountBalance, hasDataForSeo, tregCheck } from "./dataforseo";
+import { hasTregToken, tregCheck } from "./treg";
 import { cruxVitals, ga4LandingPages, googleToken, searchAnalytics, daysAgo } from "./google";
 import { complete, object } from "./llm";
 
@@ -47,7 +47,7 @@ async function llm(ctx: PluginContext, s: Settings): Promise<string> {
 
 /** Checks behind each Settings card. */
 const GROUPS: Record<string, string[]> = {
-	DataForSEO: ["DataForSEO"],
+	Treg: ["Treg"],
 	"AI Provider": ["AI Provider"],
 	Google: ["Search Console", "GA4", "CrUX / PageSpeed"],
 };
@@ -61,17 +61,13 @@ export async function checkSetup(ctx: PluginContext, group = ""): Promise<Check[
 	const run = (...args: Parameters<typeof check>) => (!wanted || wanted.includes(args[0]) ? check(...args) : null);
 	const checks = [
 		run(
-			"DataForSEO",
-			hasDataForSeo(s),
-			s.dataforseoVia === "treg" ? "Add the Treg token" : "Add the login and API password",
-			s.dataforseoVia === "treg" ? "Check the Treg token" : "Check the API login and password",
+			"Treg",
+			hasTregToken(s),
+			"Add the Treg token",
+			"Check the Treg token",
 			async () => {
-				if (s.dataforseoVia === "treg") {
-					await tregCheck(ctx, s);
-					return "Treg token accepted";
-				}
-				const balance = await accountBalance(ctx, s);
-				return balance === null ? "Signed in" : `Signed in, balance $${balance.toFixed(2)}`;
+				await tregCheck(ctx, s);
+				return "Treg token accepted";
 			},
 		),
 		run("AI Provider", Boolean(s.llmApiKey), "Add the API key", "Check the API key", () => llm(ctx, s)),

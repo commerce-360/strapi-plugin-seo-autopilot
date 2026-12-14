@@ -4,14 +4,15 @@
  */
 import type { PluginContext } from "emdash";
 import { bodyToText } from "../lib/blocks";
-import { createDraft, findBodyField, getEntry, publishedPages, SUMMARY_FIELDS } from "../lib/content";
+import { createDraft, findBodyField, getEntry, SUMMARY_FIELDS } from "../lib/content";
 import { errorMessage, RateLimitError } from "../lib/http";
 import { loadSettings } from "../lib/settings";
 import { newId, now, store } from "../lib/store";
 import type { Job, Keyword, Settings, TrackedPost } from "../types";
 import { ensureSchedules } from "./schedules";
 import { writeBrief, writeSection } from "./ai-writer";
-import { competitorUrls, pageOutlines, serp } from "./dataforseo";
+import { competitorUrls, pageOutlines, serp } from "./treg";
+import { collectWriterEvidence } from "./writer-evidence";
 import { BudgetError } from "./budget";
 import { analyzePost } from "./learning-loop";
 
@@ -19,10 +20,12 @@ const LOCK_MS = 60_000;
 const MAX_ATTEMPTS = 3;
 export async function enqueue(
 	ctx: PluginContext,
-	input: Pick<Job, "kind" | "keyword" | "postKey" | "format" | "sections" | "notes"> & { cluster?: Keyword[] },
+	input: Pick<Job, "kind" | "keyword" | "postKey" | "format" | "sections" | "notes" | "holdBrief" | "imagePrompts"> & { cluster?: Keyword[] },
+	requestId?: string,
 ): Promise<string> {
-	const id = newId();
-	await store(ctx).jobs.put(id, {
+	const id = requestId ?? newId();
+	const jobs = store(ctx).jobs;
+	const job: Job = {
 		...input,
 		cluster: input.cluster ?? [],
 		status: "queued",
@@ -31,12 +34,14 @@ export async function enqueue(
 		lockedUntil: 0,
 		createdAt: now(),
 		updatedAt: now(),
-	});
+	};
+	if (requestId) await jobs.compareAndSet(id, null, job);
+	else await jobs.put(id, job);
 	await ensureSchedules(ctx);
 	return id;
 }
 
-async function advance(ctx: PluginContext, s: Settings, job: Job): Promise<Job> {
+async function advance(ctx: PluginContext, s: Settings, job: Job, id: string): Promise<Job> {
 	switch (job.step) {
 		case "serp":
 			return { ...job, serp: await serp(ctx, s, job.keyword), step: "pages" };
@@ -45,8 +50,12 @@ async function advance(ctx: PluginContext, s: Settings, job: Job): Promise<Job> 
 			return { ...job, pages, step: job.kind === "draft" ? "brief" : "analyze" };
 		}
 		case "brief": {
-			const links = await publishedPages(ctx, s.trackedCollections);
-			return { ...job, ...(await writeBrief(ctx, s, { ...job, links })), blocks: [], section: 0, step: "write" };
+			const { links, evidence } = await collectWriterEvidence(ctx, s, job);
+			const result = await writeBrief(ctx, s, { ...job, links }, evidence);
+			const sources = [...new Map([...evidence, ...(job.pages ?? [])]
+				.filter(({ url }) => /^https?:\/\//i.test(url) || /^\/(?![\/\\])/.test(url))
+				.map(({ url, title }) => [url, { url, title }])).values()];
+			return { ...job, ...result, sources, blocks: [], section: 0, step: "write", status: job.holdBrief ? "brief_ready" : "queued" };
 		}
 		case "write": {
 			const index = job.section ?? 0;
@@ -55,13 +64,20 @@ async function advance(ctx: PluginContext, s: Settings, job: Job): Promise<Job> 
 			return { ...job, blocks, section: index + 1, step: done ? "save" : "write" };
 		}
 		case "save": {
-			const draft = await createDraft(ctx, s.draftCollection, job.brief!, job.blocks!);
+			const key = `writer-draft:${id}`;
+			let draft = await ctx.kv.get<NonNullable<Job["draft"]> & { slug?: string | null }>(key);
+			if (!draft && job.draft) draft = job.draft;
+			if (!draft) {
+				const created = await createDraft(ctx, s.draftCollection, job.brief!, job.blocks!);
+				draft = { collection: s.draftCollection, ...created };
+				await ctx.kv.set(key, draft);
+			}
 			// Remembered so publishing this draft tracks the right keyword.
-			await ctx.kv.set(`keyword:${s.draftCollection}:${draft.id}`, job.keyword);
+			await ctx.kv.set(`keyword:${draft.collection}:${draft.id}`, job.keyword);
 			return {
 				...job,
 				status: "done",
-				draft: { collection: s.draftCollection, id: draft.id },
+				draft: { collection: draft.collection, id: draft.id },
 				result: `Draft saved: ${draft.slug ?? draft.id}`,
 			};
 		}
@@ -97,6 +113,7 @@ export async function runNextStep(ctx: PluginContext): Promise<string> {
 	const claim = await jobs.compareAndSet(candidate.id, current.revision, {
 		...current.value,
 		lockedUntil: Date.now() + LOCK_MS,
+		processing: true,
 		// Counted up front so a step killed by the time limit still counts.
 		attempts: current.value.attempts + 1,
 		updatedAt: now(),
@@ -105,12 +122,12 @@ export async function runNextStep(ctx: PluginContext): Promise<string> {
 	const job = { ...current.value, attempts: current.value.attempts + 1 };
 
 	if (job.attempts > MAX_ATTEMPTS) {
-		await jobs.put(candidate.id, { ...job, status: "failed", error: job.error ?? "Step timed out", updatedAt: now() });
+		await jobs.put(candidate.id, { ...job, status: "failed", processing: false, lockedUntil: 0, error: job.error || "Step timed out", updatedAt: now() });
 		return "Job failed after repeated attempts";
 	}
 	try {
-		const next = await advance(ctx, await loadSettings(ctx), job);
-		await jobs.put(candidate.id, { ...next, attempts: 0, error: "", lockedUntil: 0, updatedAt: now() });
+		const next = await advance(ctx, await loadSettings(ctx), job, candidate.id);
+		await jobs.put(candidate.id, { ...next, attempts: 0, error: "", processing: false, lockedUntil: 0, updatedAt: now() });
 		return next.result ?? `Finished step "${job.step}"`;
 	} catch (error) {
 		// A rate limit or a spent budget pauses the job without using up a try.
@@ -122,6 +139,7 @@ export async function runNextStep(ctx: PluginContext): Promise<string> {
 			attempts,
 			status: attempts >= MAX_ATTEMPTS ? "failed" : "queued",
 			error: errorMessage(error),
+			processing: false,
 			lockedUntil: limited ? Date.now() + pause : 0,
 			updatedAt: now(),
 		});

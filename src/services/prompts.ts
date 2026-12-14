@@ -6,7 +6,7 @@ import { loadSettings } from "../lib/settings";
 import { newId, now, updateKv } from "../lib/store";
 import type { Engine, Prompt, PromptCheck, Prompts, Settings } from "../types";
 import { UNTRUSTED_NOTE } from "./ai-writer";
-import { aiOverviewCitations, chatGptCitations, hasDataForSeo } from "./dataforseo";
+import { aiOverviewCitations, chatGptCitations, hasTregToken } from "./treg";
 import { array, complete, object, string } from "./llm";
 import { getProfile, profileText } from "./profile";
 
@@ -91,7 +91,7 @@ async function ask(ctx: PluginContext, s: Settings, engine: Engine, text: string
 /** Check the next few questions. `manual` starts the monthly refresh. */
 export async function checkPrompts(ctx: PluginContext, manual = false): Promise<string> {
 	const s = await loadSettings(ctx);
-	if (!s.targetDomain || !hasDataForSeo(s)) return "Add DataForSEO credentials, and a site URL in the CMS settings";
+	if (!s.targetDomain || !hasTregToken(s)) return "Add a Treg token and a site URL in the CMS settings";
 	const current = await readPrompts(ctx);
 	if (!manual && !current.auto) return "Check the questions once on the AI visibility page to start monthly updates";
 	let batch: { id: string; text: string; engine: Engine }[] = [];

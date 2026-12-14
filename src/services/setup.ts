@@ -3,7 +3,7 @@ import type { PluginContext } from "emdash";
 import { loadSettings } from "../lib/settings";
 import { now, store, updateKv } from "../lib/store";
 import type { Step, StepId } from "../views";
-import { hasDataForSeo } from "./dataforseo";
+import { hasTregToken } from "./treg";
 import { gscEnabled } from "./google";
 import { listCompetitors } from "./insights";
 import { getProfile } from "./profile";
@@ -27,9 +27,8 @@ const STEPS: { id: StepId; label: string; optional: boolean }[] = [
 	{ id: "connect", label: "Connect services", optional: false },
 	{ id: "google", label: "Connect Google", optional: true },
 	{ id: "analyze", label: "Run analysis", optional: false },
-	{ id: "review", label: "Review results", optional: false },
 	{ id: "competitors", label: "Competitors", optional: true },
-	{ id: "track", label: "Keywords to track", optional: true },
+	{ id: "track", label: "Keywords", optional: true },
 ];
 
 export async function passStep(ctx: PluginContext, value: string): Promise<void> {
@@ -55,10 +54,9 @@ export async function setupSteps(ctx: PluginContext, state: SetupState): Promise
 	]);
 	const passed = new Set(state.passed);
 	const done: Record<StepId, boolean> = {
-		connect: hasDataForSeo(s) && Boolean(s.llmApiKey),
+		connect: hasTregToken(s) && Boolean(s.llmApiKey),
 		google: gscEnabled(s),
 		analyze: Boolean(profile),
-		review: Boolean(profile?.reviewedAt),
 		// Several can be picked, so these count only once the user continues.
 		competitors: competitors.length > 0 && passed.has("competitors"),
 		track: tracked.items.length > 0 && passed.has("track"),

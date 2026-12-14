@@ -1,22 +1,64 @@
-import { Badge, Button, Meter } from "@cloudflare/kumo";
-import { useState } from "react";
-import { day, ISSUE_LABELS } from "../../lib/format";
+import { Badge, Button, Meter, Tabs } from "@cloudflare/kumo";
+import { GlobeIcon } from "@phosphor-icons/react";
+import { useRef, useState } from "react";
+import { day, ISSUE_LABELS, number } from "../../lib/format";
 import type { HealthLevel } from "../../types";
 import type { Views } from "../../views";
 import { contentHref, useView, type Run } from "../api";
-import { ActionButton, Card, DataTable, Note, Page, PagedTable, PageLink, Stat, TaskNote, TextLink } from "../ui";
+import { useTableColumns } from "../table-columns";
+import { SiteAuditDashboard } from "./site-audit/dashboard";
+import { auditDashboardData, formatAuditTime } from "./site-audit/utils";
+import { ActionButton, BarButton, Card, Count, DataTable, Hint, Note, Page, PagedTable, PageLink, Stat, TaskNote, TextLink } from "../ui";
 
 const LEVELS: { level: HealthLevel; title: string; note: string; action: string; label: string; task: "audit" | "crawl" | "speed" }[] = [
 	{ level: "onpage", title: "On-page", note: "Your published content. Free, daily.", action: "onpage_run", label: "Run", task: "audit" },
-	{ level: "crawl", title: "Crawl", note: "DataForSEO OnPage, up to 500 pages, monthly. Click again to collect results.", action: "crawl_run", label: "Run or collect", task: "crawl" },
-	{ level: "speed", title: "Speed", note: "CrUX field data (lab run as fallback), top 20 pages by clicks, weekly. One page per click.", action: "speed_run", label: "Check next page", task: "speed" },
+	{ level: "crawl", title: "Crawl", note: "Treg OnPage, up to 500 pages, monthly. Click again to collect results.", action: "crawl_run", label: "Crawl", task: "crawl" },
+	{ level: "speed", title: "Speed", note: "CrUX field data (lab run as fallback), top 20 pages by clicks, weekly. One page per click.", action: "speed_run", label: "Check", task: "speed" },
 ];
+
+const LINK_TABS = [
+	{ value: "most", label: "Most linked pages" },
+	{ value: "orphans", label: "Orphan pages" },
+	{ value: "generic", label: "Generic link text" },
+] as const;
+const MOST_LINKED_COLUMNS = ["Page", "Path", "Pages linking to it"];
+const ORPHAN_COLUMNS = ["Page", "Path"];
+const GENERIC_LINK_COLUMNS = ["Page", "Links", "Action"];
 
 export function Audit() {
 	const { data, error, busy, run } = useView("health");
+	const audit = data && auditDashboardData(data);
+	const completedAt = audit?.archive.runs.at(-1)?.date ?? audit?.legacy?.updatedAt;
 	return (
-		<Page data={data} error={error}>
-			{(data) => <Content data={data} busy={busy} run={run} />}
+		<Page
+			data={data}
+			error={error}
+			afterSection={audit && (
+				<div className="flex flex-wrap items-center gap-2">
+					<h1 className="sr-only">Audit</h1>
+					{audit.domain !== null && (
+						<span className="sa-muted flex items-center gap-1"><GlobeIcon size={16} aria-hidden="true" />{audit.domain || <PageLink page="settings">Configure site</PageLink>}</span>
+					)}
+				</div>
+			)}
+			subtitle={audit && (completedAt ? <Hint text={formatAuditTime(completedAt)}>Crawled {day(completedAt)}</Hint> : "No completed crawl")}
+			actions={audit && (
+				<BarButton title="Start a site crawl or collect a running crawl" disabled={Boolean(busy)} loading={busy === "crawl_run:"} onClick={() => void run("crawl_run")}>
+					Crawl
+				</BarButton>
+			)}
+		>
+			{(data) => (
+				<>
+					<SiteAuditDashboard data={data} />
+					<details className="sa-audit-tools">
+						<summary className="cursor-pointer text-sm font-medium text-kumo-default">On-page, crawl, speed, and internal-link tools</summary>
+						<div className="mt-4 flex flex-col gap-6">
+							<Content data={data} busy={busy} run={run} />
+						</div>
+					</details>
+				</>
+			)}
 		</Page>
 	);
 }
@@ -24,6 +66,7 @@ export function Audit() {
 function Content({ data, busy, run }: { data: Views["health"]; busy: string; run: Run }) {
 	const [level, setLevel] = useState<HealthLevel>("onpage");
 	const [type, setType] = useState("");
+	const issueHeading = useRef<HTMLHeadingElement>(null);
 	const summary = data.summaries[level];
 	const current = LEVELS.find((l) => l.level === level)!;
 	const issues = data.issues.filter((i) => i.data.level === level);
@@ -43,8 +86,8 @@ function Content({ data, busy, run }: { data: Views["health"]; busy: string; run
 							)}
 							<Note>{item.note}</Note>
 							<div className="flex flex-wrap gap-2">
-								<ActionButton id={item.action} busy={busy} run={run} primary>{item.label}</ActionButton>
-								<Button variant={level === item.level ? "primary" : "secondary"} onClick={() => { setLevel(item.level); setType(""); }}>
+								<ActionButton id={item.action} busy={busy} run={run} primary size="sm">{item.label}</ActionButton>
+								<Button size="sm" variant={level === item.level ? "primary" : "secondary"} onClick={() => { setLevel(item.level); setType(""); }}>
 									Show issues
 								</Button>
 							</div>
@@ -63,18 +106,32 @@ function Content({ data, busy, run }: { data: Views["health"]; busy: string; run
 			<Card title={`${current.title} issues by type`}>
 				<DataTable
 					empty={summary ? "No issues found." : "Run this check first."}
-					columns={["Issue", "Count", "Details"]}
+					columns={["Issue", "Count"]}
 					rows={counts.map(([key, count]) => ({
 						key,
 						cells: [
-							ISSUE_LABELS[key] ?? key,
-							count,
-							<Button size="sm" variant="secondary" onClick={() => setType(key)}>View</Button>,
+							<Button
+								type="button"
+								variant="ghost"
+								className="h-auto p-0 text-kumo-link underline hover:bg-transparent"
+								aria-pressed={type === key}
+								onClick={() => {
+									setType(key);
+									requestAnimationFrame(() => {
+										issueHeading.current?.focus({ preventScroll: true });
+										issueHeading.current?.scrollIntoView({ block: "start" });
+									});
+								}}
+							>
+								{ISSUE_LABELS[key] ?? key}
+							</Button>,
+							<Count value={count} />,
 						],
 					}))}
 				/>
 			</Card>
-			<Card title={type ? (ISSUE_LABELS[type] ?? type) : "All issues"}>
+			<Card>
+				<h2 ref={issueHeading} tabIndex={-1} className="scroll-mt-4 text-base font-medium text-kumo-default">{type ? (ISSUE_LABELS[type] ?? type) : "All issues"}</h2>
 				<DataTable
 					empty="Nothing to fix."
 					columns={["Page", "Issue", "Detail", "First seen", "Action"]}
@@ -105,50 +162,60 @@ function Content({ data, busy, run }: { data: Views["health"]; busy: string; run
 }
 
 function InternalLinks({ data: { links, issues } }: { data: Views["health"] }) {
+	const [tab, setTab] = useState<(typeof LINK_TABS)[number]["value"]>("most");
 	const generic = issues.filter((i) => i.data.type === "generic_anchor");
+	const mostColumns = useTableColumns(MOST_LINKED_COLUMNS);
+	const orphanColumns = useTableColumns(ORPHAN_COLUMNS);
+	const genericColumns = useTableColumns(GENERIC_LINK_COLUMNS);
+	const counts = { most: links.most.length, orphans: links.orphans.length, generic: generic.length };
+	const controls = { most: mostColumns, orphans: orphanColumns, generic: genericColumns }[tab];
 	const page = (p: Views["health"]["links"]["most"][number]) =>
 		p.collection && p.id ? <TextLink href={contentHref(p.collection, p.id)}>{p.title || p.path}</TextLink> : p.title || p.path;
 	return (
-		<Card title="Internal links">
-			<details>
-				<summary className="cursor-pointer text-sm font-medium text-kumo-default">Most linked pages ({links.most.length})</summary>
-				<div className="mt-3">
-					<DataTable
-						empty="Run the on-page check first."
-						columns={["Page", "Path", "Pages linking to it"]}
-						rows={links.most.map((p) => ({ key: p.path, cells: [page(p), p.path, p.inbound] }))}
-					/>
-				</div>
-			</details>
-			<details>
-				<summary className="cursor-pointer text-sm font-medium text-kumo-default">Orphan pages ({links.orphans.length})</summary>
-				<div className="mt-3">
-					<PagedTable
-						size={20}
-						empty="No orphan pages found."
-						columns={["Page", "Path"]}
-						rows={links.orphans.map((p) => ({ key: p.path, cells: [page(p), p.path] }))}
-					/>
-				</div>
-			</details>
-			<details>
-				<summary className="cursor-pointer text-sm font-medium text-kumo-default">Generic link text ({generic.length})</summary>
-				<div className="mt-3">
-					<PagedTable
-						size={20}
-						empty="No generic link text found."
-						columns={["Page", "Links", "Action"]}
-						rows={generic.map(({ id, data }) => ({
-							key: id,
-							cells: [
-								data.title,
-								data.detail,
-								data.collection && data.entryId ? <TextLink href={contentHref(data.collection, data.entryId)}>Edit</TextLink> : null,
-							],
-						}))}
-					/>
-				</div>
-			</details>
+		<Card>
+			<div className="flex min-w-0 items-center justify-between gap-2">
+				<Tabs
+					size="sm"
+					className="w-fit min-w-0"
+					value={tab}
+					onValueChange={(value) => setTab(value as typeof tab)}
+					tabs={LINK_TABS.map(({ value, label }) => ({ value, label: `${label} (${number(counts[value])})` }))}
+				/>
+				{counts[tab] > 0 && controls.menu && <div className="shrink-0">{controls.menu}</div>}
+			</div>
+			{tab === "most" && (
+				<DataTable
+					empty="Run the on-page check first."
+					columns={MOST_LINKED_COLUMNS}
+					columnControls={mostColumns}
+					rows={links.most.map((p) => ({ key: p.path, cells: [page(p), p.path, <Count value={p.inbound} />] }))}
+				/>
+			)}
+			{tab === "orphans" && (
+				<PagedTable
+					size={20}
+					empty="No orphan pages found."
+					columns={ORPHAN_COLUMNS}
+					columnControls={orphanColumns}
+					rows={links.orphans.map((p) => ({ key: p.path, cells: [page(p), p.path] }))}
+				/>
+			)}
+			{tab === "generic" && (
+				<PagedTable
+					size={20}
+					empty="No generic link text found."
+					columns={GENERIC_LINK_COLUMNS}
+					columnControls={genericColumns}
+					rows={generic.map(({ id, data }) => ({
+						key: id,
+						cells: [
+							data.title,
+							data.detail,
+							data.collection && data.entryId ? <TextLink href={contentHref(data.collection, data.entryId)}>Edit</TextLink> : null,
+						],
+					}))}
+				/>
+			)}
 			<div>
 				<PageLink page="opportunities">Pages that should link to each other</PageLink>
 			</div>

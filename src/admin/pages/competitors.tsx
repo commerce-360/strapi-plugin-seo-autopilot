@@ -1,14 +1,23 @@
-import { Badge, Button, Input, Select, Tabs } from "@cloudflare/kumo";
-import { useState, type FormEvent } from "react";
+import { cost, CostLabel } from "../billing";
+import { KeywordLabel } from "../keyword-status";
+import { Badge, Button, InputGroup, Select, Tabs } from "@cloudflare/kumo";
+import { ArrowsClockwiseIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
+import { useRef, useState, type FormEvent } from "react";
 import { day, effort, MAX_COMPETITORS, number, show } from "../../lib/format";
 import { INTENTS } from "../../lib/keywords";
 import type { SharedKeyword } from "../../types";
 import type { Views } from "../../views";
 import { openWriter, useView, type Run } from "../api";
 import { TrafficChart } from "../charts";
-import { ActionButton, AddCompetitors, Card, DataTable, Note, Page, PagedTable, PageLink, SelectTable, ScoreBadge, Source, TextLink } from "../ui";
+import { useTableColumns } from "../table-columns";
+import { CompetitorRankAction, SuggestedCompetitors } from "./suggested-competitors";
+import { ActionButton, Card, DataTable, Note, Page, PageShortcut, PagedTable, PageLink, ScoreBadge, TextLink } from "../ui";
 
 const LIKELIHOOD = "How likely a competitor, out of 100";
+const COMPETITOR_COLUMNS = ["Domain", "Likelihood", "Common keywords", "Keyword gap", "Est. traffic", "Domain rank", "Traffic share", "Updated", "Action"];
+const KEYWORD_COLUMNS = ["Keyword", "Volume", "Effort", "Intent"];
+const GAP_COLUMNS = [...KEYWORD_COLUMNS, "Action"];
+const COMMON_COLUMNS = [...KEYWORD_COLUMNS, "Their position", "Your position", "Difference"];
 
 interface Props {
 	data: Views["competitors"];
@@ -38,13 +47,19 @@ function Difference({ theirs, ours }: { theirs?: number | null; ours?: number | 
 
 type List = "gap" | "common";
 
-function Content({ data: { competitors, domain: own, suggested, scores, targetDomain, intersect }, busy, run }: Props) {
+function Content({ data, busy, run }: Props) {
+	const { competitors, domain: own, ranks, scores, targetDomain, intersect } = data;
 	const [intent, setIntent] = useState("all");
 	const [difficulty, setDifficulty] = useState("all");
 	const [selected, setSelected] = useState<{ domain: string; list: List }>({ domain: "", list: "gap" });
 	const [domain, setDomain] = useState("");
+	const keywordHeading = useRef<HTMLHeadingElement>(null);
+	const competitorColumns = useTableColumns(COMPETITOR_COLUMNS);
+	const gapColumns = useTableColumns(GAP_COLUMNS);
+	const commonColumns = useTableColumns(COMMON_COLUMNS);
 	const current = competitors.find((c) => c.domain === selected.domain) ?? competitors[0];
 	const gap = selected.list === "gap";
+	const keywordColumns = gap ? gapColumns : commonColumns;
 	const full = competitors.length >= MAX_COMPETITORS;
 	// Share of the estimated traffic of our site and the saved competitors together.
 	const latest = (history?: { traffic: number }[]) => history?.at(-1)?.traffic ?? 0;
@@ -64,8 +79,20 @@ function Content({ data: { competitors, domain: own, suggested, scores, targetDo
 		}
 	};
 	const view = (domain: string, list: List, count: number) => (
-		<Button size="sm" variant="secondary" onClick={() => setSelected({ domain, list })}>
-			{number(count)} · View
+		<Button
+			type="button"
+			variant="ghost"
+			className="h-auto p-0 font-normal underline hover:bg-transparent"
+			aria-label={`View ${number(count)} ${list === "common" ? "common keywords" : "keyword gaps"} for ${domain}`}
+			onClick={() => {
+				setSelected({ domain, list });
+				requestAnimationFrame(() => {
+					keywordHeading.current?.focus({ preventScroll: true });
+					keywordHeading.current?.scrollIntoView({ block: "start" });
+				});
+			}}
+		>
+			{number(count)}
 		</Button>
 	);
 	return (
@@ -78,13 +105,42 @@ function Content({ data: { competitors, domain: own, suggested, scores, targetDo
 					]}
 				/>
 				<div>
-					<ActionButton id="overview_refresh" busy={busy} run={run}>Refresh your estimate (billed)</ActionButton>
+					<ActionButton title={cost.estimate} id="overview_refresh" busy={busy} run={run}><CostLabel>Refresh your estimate</CostLabel></ActionButton>
 				</div>
 			</Card>
-			<Card title="Competitors">
+			<Card>
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<h2 className="text-base font-medium text-kumo-default">Competitors</h2>
+					<div className="flex min-w-0 flex-wrap items-center gap-2">
+						{!full && (
+							<>
+								<form className="min-w-0" onSubmit={(e) => void add(e)}>
+									<InputGroup size="sm">
+										<InputGroup.Input aria-label="Competitor domain" placeholder="example.com" value={domain} onChange={(e) => setDomain(e.target.value)} />
+										<InputGroup.Addon align="end">
+											<InputGroup.Button
+												type="submit"
+												size="xs"
+												variant="primary"
+												shape="square"
+												icon={PlusIcon}
+												aria-label="Add competitor"
+												loading={busy === "competitor_add:"}
+												disabled={Boolean(busy)}
+											/>
+										</InputGroup.Addon>
+									</InputGroup>
+								</form>
+							</>
+						)}
+						{full && <CompetitorRankAction busy={busy} run={run} />}
+						{competitors.length > 0 && competitorColumns.menu}
+					</div>
+				</div>
 				<DataTable
 					empty="No competitors yet."
-					columns={["Domain", "Likelihood", "Common keywords", "Keyword gap", "Est. traffic", "Traffic share", "Updated", "Action"]}
+					columns={COMPETITOR_COLUMNS}
+					columnControls={competitorColumns}
 					rows={competitors.map((c) => ({
 						key: c.domain,
 						cells: [
@@ -93,66 +149,76 @@ function Content({ data: { competitors, domain: own, suggested, scores, targetDo
 							view(c.domain, "common", c.commonCount),
 							view(c.domain, "gap", c.gapCount),
 							c.history.length ? number(c.history.at(-1)!.traffic) : "—",
+							show(ranks[c.domain]),
 							share(c.history),
 							day(c.updatedAt),
 							<div className="flex gap-2">
-								<ActionButton id="competitor_refresh" value={c.domain} busy={busy} run={run}>Refresh</ActionButton>
-								<ActionButton id="competitor_remove" value={c.domain} busy={busy} run={run}>Remove</ActionButton>
+								<Button
+									type="button"
+									size="sm"
+									variant="secondary"
+									shape="square"
+									icon={ArrowsClockwiseIcon}
+									title="Refresh competitor"
+									aria-label={`Refresh ${c.domain}`}
+									loading={busy === `competitor_refresh:${c.domain}`}
+									disabled={Boolean(busy)}
+									onClick={() => void run("competitor_refresh", { value: c.domain })}
+								/>
+								<Button
+									type="button"
+									size="sm"
+									variant="secondary-destructive"
+									shape="square"
+									icon={TrashIcon}
+									title="Remove competitor"
+									aria-label={`Remove ${c.domain}`}
+									loading={busy === `competitor_remove:${c.domain}`}
+									disabled={Boolean(busy)}
+									onClick={() => void run("competitor_remove", { value: c.domain })}
+								/>
 							</div>,
 						],
 					}))}
 				/>
-				{!full && (
-					<form className="flex flex-wrap items-end gap-3" onSubmit={(e) => void add(e)}>
-						<div className="flex min-w-0 flex-1 flex-col">
-							<Input label="Competitor domain" placeholder="example.com" value={domain} onChange={(e) => setDomain(e.target.value)} />
-						</div>
-						<Button type="submit" variant="primary" loading={busy === "competitor_add:"} disabled={Boolean(busy)}>Add competitor</Button>
-						<ActionButton id="competitor_suggest" busy={busy} run={run}>Suggest competitors (billed)</ActionButton>
-					</form>
-				)}
 				<Note>
 					Up to {MAX_COMPETITORS}. Adding or refreshing one makes three billed requests.
 					{own && competitors.length > 0 && ` Your share of traffic (${targetDomain}): ${share(own.history)}.`}
 				</Note>
-				{!full && suggested.length > 0 && (
-					<SelectTable
-						empty=""
-						columns={["Suggested domain", "Likelihood", "Shared keywords"]}
-						rows={suggested.map((s) => ({
-							key: s.domain,
-							cells: [s.domain, <ScoreBadge score={s.score} title={LIKELIHOOD} />, s.shared === null ? <Source>AI</Source> : number(s.shared)],
-						}))}
-						actions={(domains, clear) => (
-							<AddCompetitors domains={domains} room={MAX_COMPETITORS - competitors.length} busy={busy} run={run} done={clear} />
-						)}
-					/>
-				)}
+
 			</Card>
+			{!full && <Card><SuggestedCompetitors data={data} busy={busy} run={run} /></Card>}
 			{current && (
-				<Card title={current.domain}>
-					<Tabs
-						value={selected.list}
-						onValueChange={(list) => setSelected({ domain: current.domain, list: list as List })}
-						tabs={[
-							{ value: "gap", label: "Keyword gap" },
-							{ value: "common", label: "Common keywords" },
-						]}
-					/>
-					<div className="flex flex-wrap gap-3">
-						<Select aria-label="Intent" value={intent} onValueChange={(v) => setIntent(String(v))} items={{ all: "Any intent", ...Object.fromEntries(INTENTS.map((i) => [i, i])) }} />
-						<Select aria-label="Difficulty" value={difficulty} onValueChange={(v) => setDifficulty(String(v))} items={{ all: "Any difficulty", "15": "Under 15", "30": "Under 30", "60": "Under 60" }} />
+				<Card>
+					<div className="flex flex-wrap items-center gap-2">
+						<h2 ref={keywordHeading} tabIndex={-1} className="scroll-mt-4 text-base font-medium text-kumo-default">{current.domain}</h2>
+						<div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+							<Tabs
+								size="sm"
+								className="w-fit max-w-full"
+								value={selected.list}
+								onValueChange={(list) => setSelected({ domain: current.domain, list: list as List })}
+								tabs={[
+									{ value: "gap", label: "Keyword gap" },
+									{ value: "common", label: "Common keywords" },
+								]}
+							/>
+							<Select size="sm" aria-label="Intent" value={intent} onValueChange={(v) => setIntent(String(v))} items={{ all: "Any intent", ...Object.fromEntries(INTENTS.map((i) => [i, i])) }} />
+							<Select size="sm" aria-label="Difficulty" value={difficulty} onValueChange={(v) => setDifficulty(String(v))} items={{ all: "Any difficulty", "15": "Under 15", "30": "Under 30", "60": "Under 60" }} />
+							{keywordColumns.menu}
+						</div>
 					</div>
 					<PagedTable
 						key={`${current.domain}:${selected.list}:${intent}:${difficulty}`}
 						size={25}
 						empty="No keywords found."
-						columns={["Keyword", "Volume", "Effort", "Intent", ...(gap ? ["Action"] : ["Their position", "Your position", "Difference"])]}
+						columns={gap ? GAP_COLUMNS : COMMON_COLUMNS}
+						columnControls={keywordColumns}
 						rows={keywords.map(({ k, index }) => ({
 							key: `${k.keyword}:${index}`,
 							cells: [
-								k.keyword,
-								show(k.volume),
+								<KeywordLabel keyword={k.keyword} />,
+								k.volume === null ? "—" : number(k.volume),
 								<Badge variant="secondary">{effort(k)}</Badge>,
 								<Badge variant="secondary">{show(k.intent)}</Badge>,
 								...(gap

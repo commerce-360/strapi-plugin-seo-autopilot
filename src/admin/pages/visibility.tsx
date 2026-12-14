@@ -1,3 +1,4 @@
+import { cost, CostLabel } from "../billing";
 import { Badge, Button, Input } from "@cloudflare/kumo";
 import { useState, type FormEvent } from "react";
 import { day, number } from "../../lib/format";
@@ -75,8 +76,8 @@ function Questions({ data: { prompts, auto, hasProfile, tasks }, busy, run }: Pr
 				</Note>
 			)}
 			<div className="flex flex-wrap gap-2">
-				{hasProfile && <ActionButton id="prompts_generate" busy={busy} run={run}>Suggest questions (billed)</ActionButton>}
-				<ActionButton id="prompts_check" busy={busy} run={run} primary>Check next questions (billed)</ActionButton>
+				{hasProfile && <ActionButton title={cost.ai} id="prompts_generate" busy={busy} run={run}><CostLabel>Suggest questions</CostLabel></ActionButton>}
+				<ActionButton title={cost.questions} id="prompts_check" busy={busy} run={run} primary><CostLabel>Check next questions</CostLabel></ActionButton>
 			</div>
 			<form className="flex flex-wrap items-end gap-3" onSubmit={(e) => void add(e)}>
 				<div className="flex min-w-0 flex-1 flex-col">
@@ -151,7 +152,7 @@ function Mentions({ data: { mentions }, busy, run }: Props) {
 	return (
 		<Card title="Mentions in AI answers">
 			<div>
-				<ActionButton id="visibility_refresh" busy={busy} run={run}>Refresh (billed)</ActionButton>
+				<ActionButton title={cost.visibility} id="visibility_refresh" busy={busy} run={run}><CostLabel>Refresh</CostLabel></ActionButton>
 			</div>
 			{mentions && <Note>Updated {day(mentions.updatedAt)}</Note>}
 			<DataTable
@@ -168,7 +169,7 @@ function Mentions({ data: { mentions }, busy, run }: Props) {
 				}))}
 			/>
 			<Note>
-				<Source>DFS</Source> How often your domain, brand terms (Settings) and saved competitors appear in Google AI Overviews and
+				<Source>Treg</Source> How often your domain, brand terms (Settings) and saved competitors appear in Google AI Overviews and
 				ChatGPT answers. Perplexity and AI Mode are not covered.
 			</Note>
 		</Card>

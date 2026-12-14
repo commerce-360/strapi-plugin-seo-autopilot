@@ -1,9 +1,10 @@
-/** What the site analysis found, shown on Overview and in the setup guide. */
-import { Button, Input, InputArea } from "@cloudflare/kumo";
+import { cost, CostLabel } from "./billing";
+/** What the site analysis found, shown in Settings and the setup guide. */
+import { Banner, Button, Input, InputArea, Loader } from "@cloudflare/kumo";
 import { useState, type FormEvent } from "react";
 import { day } from "../lib/format";
 import type { SiteProfile } from "../types";
-import type { Run } from "./api";
+import { useView, type Run } from "./api";
 import { ActionButton, Card, DataTable, Note, Source } from "./ui";
 
 const LIST_FIELDS = [
@@ -14,10 +15,16 @@ const LIST_FIELDS = [
 	["competitors", "Likely competitors"],
 ] as const;
 
-export function Profile({ profile, newPosts = 0, untitled, busy, run }: {
+export function WebsiteProfile() {
+	const { data, error, busy, run } = useView("siteProfile");
+	if (error) return <Banner variant="error">{error}</Banner>;
+	if (!data) return <Loader aria-label="Loading site profile" />;
+	return <Profile profile={data.profile} newPosts={data.newPosts} busy={busy} run={run} />;
+}
+
+export function Profile({ profile, newPosts = 0, inSetup = false, busy, run }: {
 	profile: SiteProfile | null;
-	/** Leaves out the card title where the page already names it. */
-	untitled?: boolean;
+	inSetup?: boolean;
 	newPosts?: number;
 	busy: string;
 	run: Run;
@@ -25,9 +32,9 @@ export function Profile({ profile, newPosts = 0, untitled, busy, run }: {
 	const [editing, setEditing] = useState(false);
 	if (!profile) {
 		return (
-			<Card title={untitled ? undefined : "Site profile"}>
+			<Card title={inSetup ? undefined : "Site profile"}>
 				<div>
-					<ActionButton id="learn_site" busy={busy} run={run} primary>Analyze site (billed)</ActionButton>
+					<ActionButton title={cost.ai} id="learn_site" busy={busy} run={run} primary><CostLabel>Analyze site</CostLabel></ActionButton>
 				</div>
 				<Note>
 					Analyze your published posts and search data to find what this site is about. Research, competitor suggestions,
@@ -36,9 +43,16 @@ export function Profile({ profile, newPosts = 0, untitled, busy, run }: {
 			</Card>
 		);
 	}
-	if (editing) return <ProfileForm profile={profile} untitled={untitled} busy={busy} run={run} close={() => setEditing(false)} />;
+	if (editing) return <ProfileForm profile={profile} untitled={inSetup} busy={busy} run={run} close={() => setEditing(false)} />;
+	const actions = (
+		<div className="flex flex-wrap gap-2">
+			{!inSetup && !profile.reviewedAt && <ActionButton id="profile_save" busy={busy} run={run} primary>Looks right</ActionButton>}
+			<Button size={inSetup ? "sm" : "base"} variant="secondary" onClick={() => setEditing(true)}>Edit</Button>
+			<ActionButton title={cost.ai} id="learn_site" busy={busy} run={run} size={inSetup ? "sm" : "base"}><CostLabel>Analyze again</CostLabel></ActionButton>
+		</div>
+	);
 	return (
-		<Card title={untitled ? undefined : "Site profile"}>
+		<Card title={inSetup ? "Analysis results" : "Site profile"} action={inSetup ? actions : undefined}>
 			<DataTable
 				empty="The analysis found nothing."
 				columns={["Item", "Result"]}
@@ -53,11 +67,7 @@ export function Profile({ profile, newPosts = 0, untitled, busy, run }: {
 						cells: [<span className="whitespace-nowrap">{label}</span>, value],
 					}))}
 			/>
-			<div className="flex flex-wrap gap-2">
-				{!profile.reviewedAt && <ActionButton id="profile_save" busy={busy} run={run} primary>Looks right</ActionButton>}
-				<Button variant="secondary" onClick={() => setEditing(true)}>Edit</Button>
-				<ActionButton id="learn_site" busy={busy} run={run} size="base">Analyze again (billed)</ActionButton>
-			</div>
+			{!inSetup && actions}
 			<Note>
 				<Source>AI</Source> Analyzed {day(profile.updatedAt)} from {profile.entries} post(s).
 				{newPosts > 0 && ` ${newPosts} posts were published since: analyze again to include them.`}

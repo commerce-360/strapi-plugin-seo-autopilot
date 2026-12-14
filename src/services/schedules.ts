@@ -14,7 +14,8 @@ export const CRON = {
 	keywords: "30 7 * * *",
 	prompts: "5-55/10 * * * *",
 	backlinks: "45 7 * * *",
-	queue: "*/15 * * * *",
+	queue: "* * * * *",
+	queueResearch: "7,22,37,52 * * * *",
 	publish: "5,35 * * * *",
 	outcomes: "30 9 * * *",
 };

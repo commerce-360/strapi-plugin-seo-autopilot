@@ -1,93 +1,26 @@
+import { cost, CostLabel } from "./billing";
 import { Badge, Banner, Button, Loader, Table, Tooltip } from "@cloudflare/kumo";
-import { ArrowsClockwiseIcon, GearIcon } from "@phosphor-icons/react";
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { ArrowsClockwiseIcon } from "@phosphor-icons/react";
+import { useState, type ReactNode } from "react";
 import { compact, number } from "../lib/format";
 import type { Action } from "../lib/rules";
-import { contentHref, openWriter, pageHref, useBacklinksNav, type Run } from "./api";
+import { contentHref, openWriter, pageHref, type Run } from "./api";
+import { KeywordStatusProvider } from "./keyword-status";
+import { PageSkeleton } from "./kit";
+import { Bar, PageTools, visit } from "./navigation";
+import { useTableColumns } from "./table-columns";
+import { TablePagination, useTablePagination } from "./table-pagination";
+import type { TableSelection } from "./table-selection";
 
-const NAV = [
-	["dashboard", "Overview"],
-	["opportunities", "Opportunities"],
-	["keywords", "Keywords"],
-	["competitors", "Competitors"],
-	["visibility", "AI visibility"],
-	["backlinks", "Backlinks"],
-	["audit", "Audit"],
-	["writer", "Writer"],
-	["queue", "Queue"],
-	["performance", "Performance"],
-] as const;
+export { Bar, FRAME, PageShortcut, PageTools } from "./navigation";
 
-/**
- * The page fills the admin's main area (cancelling its 24px padding), so the bar stays put and only
- * what is below it scrolls. Plain CSS because the admin stylesheet only holds the classes the admin uses.
- */
-export const FRAME = `
-.seo-page { display: flex; min-width: 0; flex-direction: column; height: calc(100% + 48px); margin: -24px; }
-.seo-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; }
-.seo-bar { display: flex; min-width: 0; flex-shrink: 0; align-items: center; gap: 16px; padding: 12px 24px; border-bottom: 1px solid var(--color-kumo-line); }
-/* The menu takes what the buttons leave and scrolls sideways, without a scrollbar. */
-.seo-bar nav { display: flex; flex: 1; width: 0; min-width: 0; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-.seo-bar nav::-webkit-scrollbar { display: none; }
-.seo-bar nav a { flex-shrink: 0; }
-.seo-bar-end { display: flex; flex-shrink: 0; align-items: center; gap: 8px; }
-/* Links and buttons in the bar share one height and text size. */
-.seo-bar a, .seo-bar button { display: inline-flex; align-items: center; height: 32px; font-size: 14px; white-space: nowrap; }
-`;
-
-/** Changes page without reloading the admin: its router watches history.pushState. */
-function visit(event: MouseEvent<HTMLAnchorElement>) {
-	if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-	event.preventDefault();
-	window.history.pushState({}, "", event.currentTarget.href);
-}
-
-/** Links to every page of the plugin; the current page's buttons and Settings sit at the far end. */
-export function Bar({ actions }: { actions?: ReactNode }) {
-	const path = window.location.pathname.replace(/\/+$/, "");
-	const backlinks = useBacklinksNav();
-	const menu = useRef<HTMLElement>(null);
-	// The current page may sit outside the visible part of the menu.
-	useEffect(() => {
-		menu.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-	}, [path, backlinks]);
-	const link = (page: string, label: string, content: ReactNode) => {
-		const current = path.endsWith(`/${page}`);
-		return (
-			<a
-				key={page}
-				href={pageHref(page)}
-				className={`rounded-lg px-3 text-sm ${current ? "bg-kumo-tint font-medium text-kumo-link" : "text-kumo-default"}`}
-				aria-label={label}
-				title={content === label ? undefined : label}
-				aria-current={current ? "page" : undefined}
-				onClick={visit}
-			>
-				{content}
-			</a>
-		);
-	};
-	return (
-		<header className="seo-bar">
-			<style>{FRAME}</style>
-			<nav ref={menu} aria-label="SEO Autopilot">
-				{NAV.filter(([page]) => page !== "backlinks" || backlinks).map(([page, label]) => link(page, label, label))}
-			</nav>
-			<div className="seo-bar-end">
-				{actions}
-				{link("settings", "Settings", <GearIcon size={18} />)}
-			</div>
-		</header>
-	);
-}
-
-/** A page button in the top bar: one icon and one verb. `title` says the rest. */
+/** A button in the page header: one icon and one verb. `title` says the rest. */
 export function BarButton({ title, loading, disabled, onClick, children }: {
 	title: string;
 	loading: boolean;
 	disabled: boolean;
 	onClick: () => void;
-	children: string;
+	children: ReactNode;
 }) {
 	return (
 		<Button size="sm" variant="secondary" icon={ArrowsClockwiseIcon} title={title} loading={loading} disabled={disabled} onClick={onClick}>
@@ -96,31 +29,42 @@ export function BarButton({ title, loading, disabled, onClick, children }: {
 	);
 }
 
-export function Page<T>({ subtitle, actions, data, error, children }: {
-	subtitle?: string;
+export function Page<T>({ subtitle, links, afterSection, actions, range, data, error, className, sectionMenu, children }: {
+	subtitle?: ReactNode;
+	links?: ReactNode;
+	afterSection?: ReactNode;
+	className? :string,
+	sectionMenu?: ReactNode;
 	actions?: ReactNode;
+	/** Shows the shared Compare switch in the page header. */
+	range?: boolean;
 	data: T | undefined;
 	error: string;
 	children: (data: T) => ReactNode;
 }) {
+	const content = (
+		<div className="flex w-full flex-col gap-6">
+			<PageTools links={links} afterSection={afterSection} actions={actions} range={range} subtitle={subtitle} />
+			{error && <Banner variant="error">{error}</Banner>}
+			{data ? <KeywordStatusProvider>{children(data)}</KeywordStatusProvider> : !error && <PageSkeleton />}
+		</div>
+	);
 	return (
-		<div className="seo-page">
-			<Bar actions={actions} />
+		<div className={`seo-page ${className}`}>
+			<Bar />
 			<div className="seo-scroll">
-				<div className="flex w-full flex-col gap-6">
-					{subtitle && <Note>{subtitle}</Note>}
-					{error && <Banner variant="error">{error}</Banner>}
-					{data ? children(data) : !error && <Loader aria-label="Loading" />}
-				</div>
+				{sectionMenu}
+				{sectionMenu ? <div className="seo-section-content">{content}</div> : content}
 			</div>
 		</div>
 	);
 }
 
-export function Card({ title, children }: { title?: string; children: ReactNode }) {
+export function Card({ title, action, children }: { title?: string; action?: ReactNode; children: ReactNode }) {
+	const heading = title && <h2 className="text-base font-medium text-kumo-default">{title}</h2>;
 	return (
-		<section className="flex min-w-0 flex-col gap-4 rounded-lg border border-kumo-line p-4">
-			{title && <h2 className="text-base font-medium text-kumo-default">{title}</h2>}
+		<section className="sa-card flex min-w-0 flex-col gap-4 rounded-lg border border-kumo-line p-4">
+			{action ? <header>{heading}<div className="ml-auto shrink-0">{action}</div></header> : heading}
 			{children}
 		</section>
 	);
@@ -138,7 +82,7 @@ export function Stat({ label, value, change, side, note, chart }: {
 	chart?: ReactNode;
 }) {
 	return (
-		<div className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-kumo-line">
+		<div className="sa-card sa-stat flex min-w-0 flex-col overflow-hidden rounded-lg border border-kumo-line">
 			<div className="p-4">
 				<div className="text-sm text-kumo-subtle">{label}</div>
 				<div className="mt-1 flex items-baseline gap-2">
@@ -175,32 +119,44 @@ export const Empty = ({ children }: { children: ReactNode }) => (
 
 export const Note = ({ children }: { children: ReactNode }) => <p className="text-sm text-kumo-subtle">{children}</p>;
 
-export function DataTable({ columns, rows, empty }: {
+export function DataTable({ columns, rows, empty, columnControls, size, narrow }: {
 	columns: string[];
 	rows: { key: string; cells: ReactNode[] }[];
 	empty: string;
+	columnControls?: ReturnType<typeof useTableColumns>;
+	size?: number;
+	narrow?: boolean;
 }) {
+	const ownControls = useTableColumns(columns, { narrow });
+	const { visible, menu } = columnControls ?? ownControls;
+	const { page, total, start, end, setPage } = useTablePagination(rows.length, size);
 	if (!rows.length) return <Empty>{empty}</Empty>;
 	return (
-		<div className="w-full overflow-x-auto">
-			<Table>
-				<Table.Header>
-					<Table.Row>
-						{columns.map((column) => (
-							<Table.Head key={column}>{column}</Table.Head>
-						))}
-					</Table.Row>
-				</Table.Header>
-				<Table.Body>
-					{rows.map((row) => (
-						<Table.Row key={row.key}>
-							{row.cells.map((cell, i) => (
-								<Table.Cell key={columns[i]}>{cell}</Table.Cell>
+		<div className="flex min-w-0 flex-col gap-2">
+			{!columnControls && menu && <div className="flex justify-end">{menu}</div>}
+			{visible.length ? (
+				<div className="w-full overflow-x-auto">
+					<Table>
+						<Table.Header>
+							<Table.Row>
+								{visible.map(({ label }) => (
+									<Table.Head key={label}>{label}</Table.Head>
+								))}
+							</Table.Row>
+						</Table.Header>
+						<Table.Body>
+							{rows.slice(start, end).map((row) => (
+								<Table.Row key={row.key}>
+									{visible.map(({ label, index }) => (
+										<Table.Cell key={label}>{row.cells[index]}</Table.Cell>
+									))}
+								</Table.Row>
 							))}
-						</Table.Row>
-					))}
-				</Table.Body>
-			</Table>
+						</Table.Body>
+					</Table>
+				</div>
+			) : <Empty>Show a column to see the table.</Empty>}
+			<TablePagination page={page} total={total} setPage={setPage} />
 		</div>
 	);
 }
@@ -220,19 +176,22 @@ export function ScoreBadge({ score, title }: { score: number | null | undefined;
 }
 
 /** Rates the next batch of keywords that have no relevance score. */
-export function ScoreKeywords({ keywords, busy, run }: { keywords: string[]; busy: string; run: Run }) {
+export function ScoreKeywords({ keywords, busy, run, compact = false }: { keywords: string[]; busy: string; run: Run; compact?: boolean }) {
 	if (!keywords.length) return null;
 	const batch = keywords.slice(0, 100);
+	const label = `Score ${batch.length} keyword${batch.length === 1 ? "" : "s"}`;
+	const title = compact ? `${label} for relevance to your site using AI. ${cost.ai}` : cost.ai;
 	return (
-		<ActionButton id="keywords_rate" busy={busy} run={(id) => run(id, { values: { keywords: batch.join("\n") } })}>
-			Score {batch.length} keyword{batch.length === 1 ? "" : "s"} (billed)
+		<ActionButton title={title} id="keywords_rate" busy={busy} run={(id) => run(id, { values: { keywords: batch.join("\n") } })}>
+			<CostLabel>{compact ? "Score" : label}</CostLabel>
 		</ActionButton>
 	);
 }
 
 /** A small button bound to one action; it spins while that action runs. */
-export function ActionButton({ id, value = "", busy, run, children, primary, size }: {
+export function ActionButton({ title, id, value = "", busy, run, children, primary, size }: {
 	id: string;
+	title?: string;
 	value?: string;
 	busy: string;
 	run: (id: string, options: { value: string }) => unknown;
@@ -243,6 +202,7 @@ export function ActionButton({ id, value = "", busy, run, children, primary, siz
 }) {
 	return (
 		<Button
+			title={title}
 			size={size ?? (primary ? "base" : "sm")}
 			variant={primary ? "primary" : "secondary"}
 			loading={busy === `${id}:${value}`}
@@ -278,7 +238,7 @@ export function PageLink({ page, children }: { page: string; children: ReactNode
 	);
 }
 
-/** Where a number comes from: GSC is measured, DFS is DataForSEO's estimate, AI is the model's reading. */
+/** Source labels identify measured Search Console data, Treg estimates and AI analysis. */
 export const Source = ({ children }: { children: ReactNode }) => <Badge variant="secondary">{children}</Badge>;
 
 /** The buttons and links of one suggestion. */
@@ -319,25 +279,7 @@ export function Actions({ actions, busy, run }: { actions: Action[]; busy: strin
 	);
 }
 
-/** A long table shown a hundred rows at a time. */
-export function PagedTable({ rows, size = 100, ...table }: Parameters<typeof DataTable>[0] & { size?: number }) {
-	const [shown, setShown] = useState(size);
-	return (
-		<>
-			<DataTable {...table} rows={rows.slice(0, shown)} />
-			{rows.length > shown && (
-				<div className="flex flex-wrap items-center gap-3">
-					<Button size="sm" variant="secondary" onClick={() => setShown(shown + size)}>
-						Show more
-					</Button>
-					<Note>
-						{number(shown)} of {number(rows.length)}
-					</Note>
-				</div>
-			)}
-		</>
-	);
-}
+export { DataTable as PagedTable };
 
 type SortValue = number | string | null;
 
@@ -354,39 +296,53 @@ function compare(a: SortValue | undefined, b: SortValue | undefined, down: boole
  * `clear` unticks everything. A column sorts when rows give it a `sort` value: a header cycles
  * through largest first, smallest first and the given order.
  */
-export function SelectTable({ columns, rows, empty, size = 100, actions }: {
+export function SelectTable({ columns, rows, empty, size, actions, columnControls, selection, narrow }: {
 	columns: string[];
 	rows: { key: string; label?: string; cells: ReactNode[]; sort?: (SortValue | undefined)[] }[];
 	empty: string;
 	size?: number;
-	actions: (keys: string[], clear: () => void) => ReactNode;
+	columnControls?: ReturnType<typeof useTableColumns>;
+	actions?: (keys: string[], clear: () => void) => ReactNode;
+	selection?: TableSelection;
+	narrow?: boolean;
 }) {
-	const [shown, setShown] = useState(size);
-	const [ticked, setTicked] = useState<string[]>([]);
+	const [internalKeys, setInternalKeys] = useState<string[]>([]);
+	const ticked = selection?.keys ?? internalKeys;
+	const setTicked = selection?.onChange ?? setInternalKeys;
 	const [order, setOrder] = useState<{ column: string; down: boolean } | null>(null);
+	const ownControls = useTableColumns(columns, { narrow });
+	const { visible: visibleColumns, menu } = columnControls ?? ownControls;
+	const { page, total, start, end, setPage } = useTablePagination(rows.length, size);
 	if (!rows.length) return <Empty>{empty}</Empty>;
 	// By name, so a column that appears or goes does not move the sort to another.
-	const by = order ? columns.indexOf(order.column) : -1;
+	const by = visibleColumns.find(({ label }) => label === order?.column)?.index ?? -1;
 	const sorted = order && by >= 0 ? [...rows].sort((a, b) => compare(a.sort?.[by], b.sort?.[by], order.down)) : rows;
-	const visible = sorted.slice(0, shown);
+	const visible = sorted.slice(start, end);
 	// Rows leave the table once acted on, so only keys still listed count.
 	const selected = rows.filter((row) => ticked.includes(row.key)).map((row) => row.key);
-	const all = visible.every((row) => selected.includes(row.key));
-	const next = (column: string) =>
+	const visibleKeys = visible.map((row) => row.key);
+	const all = visibleKeys.every((key) => selected.includes(key));
+	const some = visibleKeys.some((key) => selected.includes(key));
+	const next = (column: string) => {
 		setOrder(order?.column !== column ? { column, down: true } : order.down ? { column, down: false } : null);
+		setPage(1);
+	};
 	return (
 		<>
+			{!columnControls && menu && <div className="flex justify-end">{menu}</div>}
 			<div className="w-full overflow-x-auto">
 				<Table>
 					<Table.Header>
 						<Table.Row>
 							<Table.CheckHead
-								label="Select all"
+								label="Select all rows on this page"
 								checked={all}
-								indeterminate={!all && selected.length > 0}
-								onCheckedChange={() => setTicked(all ? [] : visible.map((row) => row.key))}
+								indeterminate={!all && some}
+								onCheckedChange={() => setTicked(all
+									? selected.filter((key) => !visibleKeys.includes(key))
+									: [...new Set([...selected, ...visibleKeys])])}
 							/>
-							{columns.map((column, i) => {
+							{visibleColumns.map(({ label: column, index: i }) => {
 								const sortable = rows.some((row) => row.sort?.[i] !== undefined && row.sort[i] !== null);
 								const active = order?.column === column;
 								return (
@@ -412,21 +368,16 @@ export function SelectTable({ columns, rows, empty, size = 100, actions }: {
 									checked={selected.includes(row.key)}
 									onCheckedChange={(on) => setTicked(on ? [...selected, row.key] : selected.filter((key) => key !== row.key))}
 								/>
-								{row.cells.map((cell, i) => (
-									<Table.Cell key={columns[i]}>{cell}</Table.Cell>
+								{visibleColumns.map(({ label, index }) => (
+									<Table.Cell key={label}>{row.cells[index]}</Table.Cell>
 								))}
 							</Table.Row>
 						))}
 					</Table.Body>
 				</Table>
 			</div>
-			{rows.length > shown && (
-				<div className="flex flex-wrap items-center gap-3">
-					<Button size="sm" variant="secondary" onClick={() => setShown(shown + size)}>Show more</Button>
-					<Note>{number(shown)} of {number(rows.length)}</Note>
-				</div>
-			)}
-			{selected.length > 0 && <div className="flex flex-wrap items-center gap-3">{actions(selected, () => setTicked([]))}</div>}
+			<TablePagination page={page} total={total} setPage={setPage} />
+			{actions && selected.length > 0 && <div className="flex flex-wrap items-center gap-3">{actions(selected, () => setTicked([]))}</div>}
 		</>
 	);
 }

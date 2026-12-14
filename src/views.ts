@@ -1,7 +1,12 @@
 /** Data each admin page receives from the `view` route. */
+import type { backlinkActivity } from "./lib/backlink-activity";
 import type { FolderTotal, IntentTotal, KeywordRow, PageTotal } from "./lib/keywords";
-import type { OpportunityList } from "./lib/rules";
+import type { AuditArchive } from "./lib/audit-types";
+import type { Opportunity, OpportunityList } from "./lib/rules";
+import type { PublishedCalendarPost } from "./lib/queue-schedule-types";
+import type { ResearchHistoryPage, SavedResearch } from "./research-history-types";
 import type { Topic } from "./services/research";
+import type { QueueKeywordMetrics } from "./services/queue-types";
 import type { TaskStatus } from "./services/scheduler";
 import type { TaskName } from "./services/schedules";
 import type {
@@ -29,6 +34,13 @@ import type {
 	TrackedPost,
 	AutoPost,
 	ContentQueue,
+	AeoCheck,
+	IndexState,
+	Mention,
+	MentionFlags,
+	QueryStats,
+	RankPoint,
+	TrafficStatus,
 } from "./types";
 
 export interface Suggestion {
@@ -36,19 +48,23 @@ export interface Suggestion {
 	from: "Brand" | "Product" | "Opportunity" | "Search Console";
 	/** Relevance to the site, 0 to 100. Null until rated. */
 	score: number | null;
+	volume: number | null;
+	traffic: number | null;
+	difficulty: number | null;
+	intent: string | null;
 }
 
 export type Row<T> = { id: string; data: T };
 
 export type JobSummary = Omit<Job, "serp" | "pages" | "blocks" | "cluster">;
 
-export type SecretKey = "dataforseoLogin" | "dataforseoPassword" | "tregToken" | "llmApiKey" | "gscServiceAccount" | "pagespeedKey" | "mailflareKey";
+export type SecretKey = "tregToken" | "llmApiKey" | "imageApiKey" | "gscServiceAccount" | "pagespeedKey" | "mailflareKey";
 
 export type Health = Record<HealthLevel, HealthSummary | null>;
 
 export type Tasks = Partial<Record<TaskName, TaskStatus>>;
 
-export type StepId = "connect" | "google" | "analyze" | "review" | "competitors" | "track";
+export type StepId = "connect" | "google" | "analyze" | "competitors" | "track";
 
 /** One step of the setup guide. */
 export interface Step {
@@ -78,7 +94,130 @@ export interface LinkedPage extends Pick<LinkNode, "path" | "title" | "collectio
 	inbound: number;
 }
 
+export interface Insight {
+	tone: "success" | "info" | "warning";
+	title: string;
+	text: string;
+	/** Plugin page to open, with an optional hash. */
+	page?: string;
+	link?: string;
+}
+
+export type MentionRow = Mention & { id: string; flags: MentionFlags };
+
+export interface QueryRow extends KeywordRow {
+	/** Whether an AI Overview citing us is known for it. Null without Treg data. */
+	ai: "cited" | "shown" | "none" | null;
+}
+
+export interface PageRow {
+	path: string;
+	url: string;
+	title: string;
+	type: string;
+	clicks: number;
+	impressions: number;
+	ctr: number;
+	position: number;
+	prevClicks: number;
+	change: number | null;
+	status: TrafficStatus;
+	topQuery: string;
+	queries: QueryStats[];
+	/** Ranking keywords known for this page. */
+	keywords: number;
+	/** Keywords of the page where an AI Overview cites us. */
+	aiCitations: number;
+	issues: Pick<Issue, "type" | "title" | "detail" | "severity" | "level">[];
+	index?: IndexState;
+	recommendations: { title: string; detail: string }[];
+	/** From the audit; absent until it ran or for pages that are not entries. */
+	entry?: { collection: string; id: string };
+	seoTitle?: string;
+	description?: string;
+	words?: number;
+	headings?: { level: number; text: string }[];
+	internalLinks?: number;
+}
+
+export interface ContentRow {
+	path: string;
+	collection: string;
+	id: string;
+	title: string;
+	seoTitle: string;
+	description: string;
+	words: number;
+	headings: { level: number; text: string }[];
+	internalLinks: number;
+	updatedAt: string;
+	/** Fixed rule score from the on-page audit, null until it ran. */
+	seoScore: number | null;
+	aeoScore: number;
+	aeo: AeoCheck[];
+	issues: PageRow["issues"];
+	clicks: number | null;
+	position: number | null;
+	keyword: string;
+	/** `collection:id`, for the Writer's refresh. */
+	postKey: string;
+}
+
 export interface Views {
+	home: {
+		setupFinished: boolean;
+		gsc: boolean;
+		syncedAt: string;
+		targetDomain: string;
+		daily: DailyTotal[];
+		history: HistoryRow[];
+		/** Keywords with Treg result data: how many show an AI Overview, and how many of those cite us. */
+		ai: { known: number; shown: number; cited: number };
+		topQueries: QueryRow[];
+		queryOpportunities: OpportunityList[];
+		insights: Insight[];
+		mentions: { total: number; positive: number; neutral: number; negative: number; recent: MentionRow[]; configured: boolean; /** Publish dates, for the change against the previous period. */ dates: string[] };
+	};
+	rankings: {
+		intents: IntentTotal[];
+		gsc: boolean;
+		syncedAt: string;
+		refreshedAt: string;
+		rows: KeywordRow[];
+		daily: DailyTotal[];
+		history: HistoryRow[];
+		/** Tracked keywords with their daily rank history. */
+		tracked: { keyword: string; position: number | null; history: RankPoint[] }[];
+		/** Our other pages ranking for the same query. */
+		competing: Record<string, string[]>;
+		locationCode: number;
+		languageCode: string;
+		hasDfs: boolean;
+	};
+	sitePages: {
+		gsc: boolean;
+		syncedAt: string;
+		daily: DailyTotal[];
+		pages: PageRow[];
+		/** Entries read by the on-page audit, and how many Google reports indexed. */
+		audited: number;
+		indexed: { yes: number; no: number; pending: number };
+	};
+	content: {
+		guidelines: Row<Guideline>[];
+		auditedAt: string;
+		items: ContentRow[];
+		opportunities: Opportunity[];
+		/** Rule rows about pages that lose clicks, are stale or earn little. */
+		updates: number;
+	};
+	comments: {
+		hasDfs: boolean;
+		terms: string[];
+		refreshedAt: string;
+		mentions: MentionRow[];
+		hasLlm: boolean;
+	};
 	overview: {
 		/** False until the setup guide is finished or exited once. */
 		setupFinished: boolean;
@@ -148,10 +287,13 @@ export interface Views {
 		locationCode: number;
 		languageCode: string;
 	};
+	researchHistory: ResearchHistoryPage;
+	savedResearch: SavedResearch | null;
 	competitors: {
 		competitors: Competitor[];
 		domain: Overview | null;
-		suggested: { domain: string; shared: number | null; score: number | null }[];
+		suggested: { domain: string; shared: number | null; score: number | null; traffic: number | null }[];
+		ranks: Record<string, number>;
 		/** Closeness of each domain, 0 to 100. Missing until rated. */
 		scores: Record<string, number>;
 		targetDomain: string;
@@ -171,8 +313,6 @@ export interface Views {
 	};
 	backlinks: {
 		enabled: boolean;
-		/** Connected with a DataForSEO account, which needs a backlinks subscription. */
-		direct: boolean;
 		data: Backlinks | null;
 	};
 	/** Null when GA4 is not set up. */
@@ -198,13 +338,19 @@ export interface Views {
 		posts: AutoPost[];
 		/** What published posts of each intent earned against their estimate. */
 		weights: Record<string, number>;
-		/** Upcoming slot times, one per queued item and at least one. */
+		/** Upcoming configured slot times. */
 		slots: number[];
+		/** Calendar times by waiting item ID, including reserved and automatic slots. */
+		assignments: Record<string, number>;
 		/** Jobs of the recently started items, by job id. */
 		jobs: Record<string, Pick<Job, "status" | "draft" | "result" | "error">>;
 	};
+	calendarQueue: Views["queue"] & { keywordMetrics: Record<string, QueueKeywordMetrics> };
+	calendarHistory: { posts: PublishedCalendarPost[]; truncated: boolean };
 	writer: {
 		jobs: Row<JobSummary>[];
+		waiting: ContentQueue["items"];
+		started?: Pick<ContentQueue["sent"][number], "jobId" | "error">;
 		spend: Spend;
 		budgetUsd: number;
 		budgetTokens: number;
@@ -213,6 +359,7 @@ export interface Views {
 		hasProfile: boolean;
 	};
 	health: {
+		audit: { domain: string; archive: AuditArchive; legacy: HealthSummary | null; currentIssues: boolean };
 		summaries: Health;
 		issues: Row<Issue>[];
 		tasks: Tasks;
@@ -224,9 +371,11 @@ export interface Views {
 		saved: Record<SecretKey, boolean>;
 		spend: Spend;
 	};
-	activity: { tasks: Tasks };
+	siteProfile: { profile: SiteProfile | null; newPosts: number };
+	activity: { tasks: Tasks; backlinkFailures: ReturnType<typeof backlinkActivity> };
 	/** What the top bar needs to know. */
-	nav: { backlinks: boolean };
+	keywordStatus: { saved: string[]; queued: string[] };
+	nav: { backlinks: boolean; /** Mentions not yet read. */ unread: number };
 }
 
 export type ViewName = keyof Views;

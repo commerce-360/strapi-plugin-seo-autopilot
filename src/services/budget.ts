@@ -1,4 +1,4 @@
-/** Monthly spend ledger: DataForSEO cost from each response, and LLM tokens. */
+/** Monthly spend ledger: Treg cost from each response, and LLM tokens. */
 import type { PluginContext } from "emdash";
 import { ServiceError } from "../lib/http";
 import { now, store } from "../lib/store";
@@ -25,7 +25,7 @@ export async function checkBudget(ctx: PluginContext, s: Settings, kind: "usd" |
 	const used = kind === "usd" ? spend.microUsd / 1_000_000 : spend.tokens;
 	if (used < cap) return;
 	throw new BudgetError(
-		kind === "usd" ? `monthly DataForSEO cap of $${cap} is reached` : `monthly LLM cap of ${cap} tokens is reached`,
+		kind === "usd" ? `monthly Treg cap of $${cap} is reached` : `monthly LLM cap of ${cap} tokens is reached`,
 	);
 }
 

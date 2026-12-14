@@ -1,5 +1,5 @@
 import type { PluginContext, StorageCollection } from "emdash";
-import type { Guideline, Issue, Job, KeywordRecord, PageSnapshot, Proposal, QuerySnapshot, Research, Spend, TrackedPost } from "../types";
+import type { Guideline, Issue, Job, KeywordRecord, Mention, PageSnapshot, Proposal, QuerySnapshot, Research, Spend, TrackedPost } from "../types";
 
 function collection<T>(ctx: PluginContext, name: string): StorageCollection<T> {
 	return (ctx.storage as unknown as Record<string, StorageCollection<T>>)[name]!;
@@ -16,6 +16,7 @@ export const store = (ctx: PluginContext) => ({
 	issues: collection<Issue>(ctx, "issues"),
 	spend: collection<Spend>(ctx, "spend"),
 	keywords: collection<KeywordRecord>(ctx, "keywords"),
+	mentions: collection<Mention>(ctx, "mentions"),
 });
 
 export const now = () => new Date().toISOString();

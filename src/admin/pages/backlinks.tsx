@@ -1,21 +1,15 @@
+import { cost, CostLabel } from "../billing";
 import { Button, Tabs } from "@cloudflare/kumo";
 import { useState, type ReactNode } from "react";
+import { BACKLINK_SECTIONS as SECTIONS, backlinkActivity } from "../../lib/backlink-activity";
+import { periodStart } from "../../lib/dash";
 import { day, number } from "../../lib/format";
 import type { Backlinks as Data } from "../../types";
 import { useView } from "../api";
 import { LinkChangeChart, MonthTrend } from "../charts";
+import { useDash } from "../range";
+import { useTableColumns } from "../table-columns";
 import { BarButton, Card, Count, Note, Page, PagedTable, PageLink, Stat, TextLink } from "../ui";
-
-const SECTIONS: Record<string, string> = {
-	summary: "Summary",
-	domains: "Referring domains",
-	links: "Backlinks",
-	recent: "Recent backlinks",
-	broken: "Broken backlinks",
-	anchors: "Anchors",
-	monthly: "New and lost",
-	intersect: "Link intersect",
-};
 
 /** Addresses come from other sites, so only web addresses become links. */
 const web = (url: string, text = url): ReactNode => (/^https?:\/\//.test(url) ? <TextLink href={url}>{text}</TextLink> : text);
@@ -29,23 +23,23 @@ export function Backlinks() {
 			actions={
 				data?.enabled && (
 					<BarButton
-						title="Fetch backlinks again. Several billed requests."
+						title={cost.backlinks}
 						loading={busy === "backlinks_refresh:"}
 						disabled={Boolean(busy)}
 						onClick={() => void run("backlinks_refresh")}
 					>
-						Refresh
+						<CostLabel>Refresh</CostLabel>
 					</BarButton>
 				)
 			}
 		>
-			{({ enabled, direct, data }) => {
+			{({ enabled, data }) => {
 				if (!enabled) {
 					return (
 						<Card title="Backlinks are off">
-							<Note>Turn them on in Settings, under DataForSEO.</Note>
+							<Note>Turn them on in Settings, under Treg.</Note>
 							<div>
-								<PageLink page="settings#dataforseo">Open Settings</PageLink>
+								<PageLink page="settings#integrations">Open Settings</PageLink>
 							</div>
 						</Card>
 					);
@@ -55,17 +49,10 @@ export function Backlinks() {
 						{data && <Totals data={data} />}
 						{data && <Report data={data} />}
 						<div className="flex flex-col gap-1">
-							{data &&
-								Object.entries(data.unavailable).map(([name, reason]) => (
-									<Note key={name}>
-										{SECTIONS[name] ?? name} could not be read: {reason}
-									</Note>
-								))}
 							<Note>
-								{data ? `DataForSEO, refreshed ${day(data.updatedAt)} for ${data.domain}.` : "Nothing fetched yet."} Each refresh
+								{data ? `Treg data refreshed ${day(data.updatedAt)} for ${data.domain}.` : "Nothing fetched yet."} Each refresh
 								makes several billed requests. It repeats monthly after the first one.
 							</Note>
-							{direct && <Note>A DataForSEO account needs its own Backlinks API subscription, which has a monthly minimum.</Note>}
 						</div>
 					</>
 				);
@@ -84,6 +71,11 @@ const address = (url: string) => <span className="text-xs text-kumo-success" sty
 type Row = Partial<Link> & { domain: string };
 
 const COLUMNS = ["Rank", "Referring page", "Anchor and target URL"];
+const RECENT_COLUMNS = ["First seen", ...COLUMNS];
+const BROKEN_COLUMNS = ["From", "Broken address", "Status"];
+const ANCHOR_COLUMNS = ["Anchor", "Backlinks", "Domains"];
+const CHANGE_COLUMNS = ["Month", "New backlinks", "Lost backlinks", "New referring domains", "Lost referring domains"];
+const ACTIVITY_COLUMNS = ["Time (UTC)", "Section", "Log"];
 
 /** The linking page: its title over its address, then what else is worth saying. */
 function PageCell({ link, meta, children }: { link: Row; meta: (string | false | undefined)[]; children?: ReactNode }) {
@@ -114,12 +106,13 @@ function AnchorCell({ link }: { link: Row }) {
 }
 
 /** Newest links first. Data from before they were fetched apart is sorted from the main list. */
-function RecentTable({ data: { recent, links } }: { data: Data }) {
+function RecentTable({ data: { recent, links }, columnControls }: { data: Data; columnControls: ReturnType<typeof useTableColumns> }) {
 	const rows = recent?.length ? recent : [...links].sort((a, b) => b.firstSeen.localeCompare(a.firstSeen)).slice(0, 100);
 	return (
 		<PagedTable
 			empty="No backlinks found."
-			columns={["First seen", ...COLUMNS]}
+			columns={RECENT_COLUMNS}
+			columnControls={columnControls}
 			rows={rows.map((link, i) => ({
 				key: `${link.from}:${link.to}:${i}`,
 				cells: [
@@ -137,7 +130,7 @@ function RecentTable({ data: { recent, links } }: { data: Data }) {
  * Links grouped by the site they come from, strongest site first. A site shows its newest link;
  * the others open under it. Without the link list, the linking domains stand in.
  */
-function LinkTable({ data: { links, domains } }: { data: Data }) {
+function LinkTable({ data: { links, domains }, columnControls }: { data: Data; columnControls: ReturnType<typeof useTableColumns> }) {
 	const [open, setOpen] = useState<string[]>([]);
 	const byDomain = new Map(domains.map((d) => [d.domain, d]));
 	const sites = new Map<string, Row[]>();
@@ -187,12 +180,13 @@ function LinkTable({ data: { links, domains } }: { data: Data }) {
 			};
 		});
 	});
-	return <PagedTable empty="No backlinks found." columns={COLUMNS} rows={rows} />;
+	return <PagedTable empty="No backlinks found." columns={COLUMNS} columnControls={columnControls} rows={rows} />;
 }
 
 /** Total backlinks and linking websites, each with what changed month by month. */
 function Totals({ data: { summary, monthly } }: { data: Data }) {
-	const latest = monthly.at(-1);
+	const dated = monthly.filter((row) => row.month);
+	const latest = dated.at(-1);
 	const box = (label: string, value: number | undefined, added: "newLinks" | "newDomains", lost: "lostLinks" | "lostDomains", extra: string) => (
 		<Stat
 			label={label}
@@ -206,7 +200,7 @@ function Totals({ data: { summary, monthly } }: { data: Data }) {
 				)
 			}
 			note={value === undefined ? "Total not available from this connection" : `${extra}${latest ? ` · change in ${latest.month}` : ""}`}
-			chart={<MonthTrend name={`New ${label.toLowerCase()}`} months={monthly.map((m) => ({ month: m.month, value: m[added] }))} />}
+			chart={<MonthTrend name={`New ${label.toLowerCase()}`} months={dated.map((m) => ({ month: m.month, value: m[added] }))} />}
 		/>
 	);
 	return (
@@ -219,62 +213,105 @@ function Totals({ data: { summary, monthly } }: { data: Data }) {
 
 function Report({ data }: { data: Data }) {
 	const { monthly, unavailable } = data;
+	const { days } = useDash();
+	const start = periodStart(days).slice(0, 7);
+	const changes = monthly.filter((row) => !row.month || row.month >= start);
+	const activity = backlinkActivity(data);
+	const linkColumns = useTableColumns(COLUMNS);
+	const recentColumns = useTableColumns(RECENT_COLUMNS);
+	const brokenColumns = useTableColumns(BROKEN_COLUMNS);
+	const anchorColumns = useTableColumns(ANCHOR_COLUMNS);
+	const changeColumns = useTableColumns(CHANGE_COLUMNS);
+	const activityColumns = useTableColumns(ACTIVITY_COLUMNS);
 	// A section that failed and has nothing kept from before is left out.
 	const has = (name: "domains" | "links" | "broken" | "anchors") => data[name].length > 0 || !unavailable[name];
 	const tabs = [
-		...(has("links") || has("domains") ? [{ value: "links", label: SECTIONS.links! }] : []),
-		...(data.recent?.length || data.links.length ? [{ value: "recent", label: SECTIONS.recent! }] : []),
-		...(has("broken") ? [{ value: "broken", label: SECTIONS.broken! }] : []),
+		...(has("links") || has("domains") ? [{ value: "links" as const, label: SECTIONS.links! }] : []),
+		...(data.recent?.length || data.links.length ? [{ value: "recent" as const, label: SECTIONS.recent! }] : []),
+		...(has("broken") ? [{ value: "broken" as const, label: SECTIONS.broken! }] : []),
+		...(has("anchors") ? [{ value: "anchors" as const, label: SECTIONS.anchors! }] : []),
+		{ value: "monthly" as const, label: SECTIONS.monthly! },
+		{ value: "activity" as const, label: "Activity" },
 	];
 	const [chosen, setTab] = useState("links");
 	const tab = tabs.find((t) => t.value === chosen)?.value ?? tabs[0]?.value;
+	const menus = {
+		links: (data.links.length > 0 || data.domains.length > 0) && linkColumns.menu,
+		recent: recentColumns.menu,
+		broken: data.broken.length > 0 && brokenColumns.menu,
+		anchors: data.anchors.length > 0 && anchorColumns.menu,
+		monthly: changes.length > 0 && changeColumns.menu,
+		activity: activity.length > 0 && activityColumns.menu,
+	};
 	return (
 		<>
 			{tab && (
-				<>
-					{tabs.length > 1 && <Tabs value={tab} onValueChange={setTab} tabs={tabs} />}
+				<div className="sa-card flex min-w-0 flex-col gap-3">
+					<div className="flex min-w-0 items-center justify-between gap-2">
+						<Tabs className="w-fit min-w-0" value={tab} onValueChange={setTab} tabs={tabs} />
+						{menus[tab] && <div className="ms-auto shrink-0">{menus[tab]}</div>}
+					</div>
 					{tab === "links" && (
 						<div className="flex flex-col gap-3">
-							<LinkTable data={data} />
-							<Note>Sites by rank, highest first, from up to 500 links. Rank is DataForSEO's score from 0 to 100.</Note>
+							<LinkTable data={data} columnControls={linkColumns} />
+							<Note>Sites by rank, highest first, from up to 500 links. Rank is Treg's score from 0 to 100.</Note>
 						</div>
 					)}
 					{tab === "recent" && (
 						<div className="flex flex-col gap-3">
-							<RecentTable data={data} />
-							<Note>The newest 100 links, by the date DataForSEO first saw them.</Note>
+							<RecentTable data={data} columnControls={recentColumns} />
+							<Note>The newest 100 links, by the date Treg first saw them.</Note>
 						</div>
 					)}
 					{tab === "broken" && (
 						<div className="flex flex-col gap-3">
 							<PagedTable
 								empty="No broken backlinks found."
-								columns={["From", "Broken address", "Status"]}
+								columns={BROKEN_COLUMNS}
+								columnControls={brokenColumns}
 								rows={data.broken.map((l, i) => ({ key: `${l.from}:${l.to}:${i}`, cells: [web(l.from), web(l.to), l.status] }))}
 							/>
 							<Note>Redirect each broken address to the closest live page to keep the link's value.</Note>
 						</div>
 					)}
-				</>
-			)}
-			{has("anchors") && (
-				<Card>
-					<details>
-						<summary className="cursor-pointer text-sm font-medium text-kumo-default">{SECTIONS.anchors} ({data.anchors.length})</summary>
-						<div className="mt-3">
+					{tab === "anchors" && (
+						<PagedTable
+							empty="No anchors found."
+							columns={ANCHOR_COLUMNS}
+							columnControls={anchorColumns}
+							rows={data.anchors.map((a, i) => ({ key: `${a.anchor}:${i}`, cells: [a.anchor || "(no text)", number(a.backlinks), number(a.domains)] }))}
+						/>
+					)}
+					{tab === "monthly" && (
+						<>
 							<PagedTable
-								empty="No anchors found."
-								columns={["Anchor", "Backlinks", "Domains"]}
-								rows={data.anchors.map((a, i) => ({ key: `${a.anchor}:${i}`, cells: [a.anchor || "(no text)", number(a.backlinks), number(a.domains)] }))}
+								empty={monthly.length ? "No new and lost data in this period." : "No new and lost data available."}
+								columns={CHANGE_COLUMNS}
+								columnControls={changeColumns}
+								rows={changes.map((row, index) => ({
+									key: `${row.month}:${index}`,
+									cells: [row.month || "Date unavailable", number(row.newLinks), number(row.lostLinks), number(row.newDomains), number(row.lostDomains)],
+								}))}
 							/>
-						</div>
-					</details>
-				</Card>
-			)}
-			{monthly.length > 0 && (
-				<Card title="New and lost referring domains">
-					<LinkChangeChart monthly={monthly} />
-				</Card>
+							{changes.some((row) => row.month) && <LinkChangeChart monthly={changes} />}
+						</>
+					)}
+					{tab === "activity" && (
+						<PagedTable
+							empty="No errors in the last saved refresh."
+							columns={ACTIVITY_COLUMNS}
+							columnControls={activityColumns}
+							rows={activity.map((row) => ({
+								key: row.id,
+								cells: [
+									<span className="whitespace-nowrap">{row.at.slice(0, 16).replace("T", " ")}</span>,
+									row.section,
+									<span className="text-kumo-danger">{row.message}</span>,
+								],
+							}))}
+						/>
+					)}
+				</div>
 			)}
 		</>
 	);

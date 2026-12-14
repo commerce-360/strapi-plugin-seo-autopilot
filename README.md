@@ -2,40 +2,47 @@
 
 Native EmDash plugin with React admin pages. It measures how a site does in search and in AI answers (keywords, intents, competitors, citations) and lists the actions that raise those numbers.
 
-Google Search Console is the main data source for your own site; DataForSEO covers keyword metrics, competitors, search results, crawls, AI answers and backlinks. Each number shows its source: **GSC** (measured), **DFS** (DataForSEO estimate) or **AI** (the model's reading). Where Search Console and DataForSEO both have a value, Search Console wins.
+Google Search Console is the main data source for your own site; Treg covers keyword metrics, competitors, search results, crawls, AI answers and backlinks. Each number shows its source: **GSC** (measured), **Treg** (Treg estimate) or **AI** (the model's reading). Where Search Console and Treg both have a value, Search Console wins.
 
 ## What it does
 
-The admin sidebar gets one **SEO Autopilot** link; a bar on top of each page switches between them. Cost: **free** (local content, Google APIs), **cheap** (DataForSEO Standard queue and OnPage), **billed** (DataForSEO live calls, LLM).
+The admin sidebar gets one **SEO Autopilot** link; a bar on top of each page switches between them. Cost: **free** (local content, Google APIs), **cheap** (Treg Standard queue and OnPage), **billed** (Treg live calls, LLM).
 
 | Page | Does | Data | Cost |
 | --- | --- | --- | --- |
 | Overview | Site profile, scorecards (audit, keywords, intents, AI visibility, competitors, backlinks), keywords by position over time, top opportunities | Stored data | Free; site analysis billed |
 | Opportunities | Every suggestion as a rule over stored data, grouped into content, links and technical, with one action per row | Stored data | Free |
-| Keywords | Organic keywords with filters, top pages, site structure, daily tracking, keyword lists, research and topic map | Search Console, DataForSEO, LLM | Refresh and research billed; tracking cheap |
-| Competitors | Up to 3 competitors with suggestions, traffic share, content gap, common keywords, link intersect | DataForSEO | Billed |
-| AI visibility | Buyer questions checked in Google AI Overviews and ChatGPT, cited domains, brand mentions | DataForSEO, LLM | Billed |
-| Backlinks | Backlink and linking website totals, a table of referring pages with anchor and target grouped by site, recent links, broken links, anchors, new and lost per month. Off by default | DataForSEO | Billed |
-| Audit | On-page checks, crawl, Core Web Vitals (each with a score), internal links | Local content, DataForSEO OnPage, CrUX, PageSpeed | Free; crawl cheap |
-| Writer | Draft and refresh jobs with internal links, source links, cost estimate and monthly spend | DataForSEO, LLM | Billed |
+| Keywords | Organic keywords with filters, top pages, site structure, daily tracking, keyword lists, research and topic map | Search Console, Treg, LLM | Refresh and research billed; tracking cheap |
+| Competitors | Up to 3 competitors with suggestions, traffic share, content gap, common keywords, link intersect | Treg | Billed |
+| AI visibility | Buyer questions checked in Google AI Overviews and ChatGPT, cited domains, brand mentions | Treg, LLM | Billed |
+| Backlinks | Backlink and linking website totals, a table of referring pages with anchor and target grouped by site, recent links, broken links, anchors, new and lost per month. Off by default | Treg | Billed |
+| Audit | On-page checks, crawl, Core Web Vitals (each with a score), internal links | Local content, Treg OnPage, CrUX, PageSpeed | Free; crawl cheap |
+| Writer | Draft and refresh jobs with internal links, source links, cost estimate and monthly spend | Treg, LLM | Billed |
 | Queue | Weekly slots that start queued articles and refreshes | Stored data | Billed per started item |
-| Performance | GA4 page views and live users; clicks, impressions, CTR and position over a chosen date range; pages, queries, conversions, index status, learned guidelines | Search Console, URL Inspection, GA4, DataForSEO estimate | Free (estimate billed) |
+| Performance | GA4 page views and live users; clicks, impressions, CTR and position over a chosen date range; pages, queries, conversions, index status, learned guidelines | Search Console, URL Inspection, GA4, Treg estimate | Free (estimate billed) |
 | Settings | Credentials, budgets, backlinks switch, weekly digest, setup check | | |
-| Editor panel | Search performance, title and description rewrites, internal links, content score, competitor diff | Search Console, DataForSEO, LLM | Billed |
+| Editor panel | Search performance, title and description rewrites, internal links, content score, competitor diff | Search Console, Treg, LLM | Billed |
 
 ### Setup
 
-On first use, opening Overview goes to the **Analyze your site** page, with the steps on the left: connect services, connect Google, run analysis, review results, competitors, keywords to track. A completed step opens the next one; Google, competitors and keywords can be skipped. **Run setup again**, at the bottom of Overview, reopens it with saved values kept. The arrow beside the title leaves it for Overview; Back and Continue stay at the bottom. Keywords are suggested from brand terms, products and seed keywords, opportunities and Search Console queries. Competitors carry an AI likelihood score from 0 (unlikely) to 100 (close competitor), and keywords an AI relevance score on the same scale.
+On first use, opening Overview goes to the **Analyze your site** page, with the steps on the left: connect services, connect Google, run analysis, competitors, and keywords. Analysis results appear in the Run analysis step. Click Continue when ready. Google, competitors and keywords can be skipped. **Run setup again**, at the bottom of Overview, reopens it with saved values kept. The arrow beside the title leaves it for Overview; Back and Continue stay at the bottom. Keywords are suggested from brand terms, products and seed keywords, opportunities and Search Console queries. Competitors carry an AI likelihood score from 0 (unlikely) to 100 (close competitor), and keywords an AI relevance score on the same scale.
 
 **Analyze your site** reads published entries from the tracked collections, plus Search Console and GA4 data when connected. Nothing is crawled. One AI request produces a profile (summary, audience, products, topic pillars, brand terms, seed keywords, likely competitors) that you can edit; a second request scores the suggested keywords. Research, competitor suggestions, buyer questions and drafts use it. Analyzing again is suggested after 10 new posts.
 
 ### Content queue
 
-Tick rows on **Opportunities** and use **Add to queue**. A row whose action is Write queues a new article, one whose action is Refresh queues a refresh audit of that post; other rows cannot be queued. On the **Queue** page choose weekdays and an hour (UTC), the format and length, then reorder, remove or **Start now**. Each slot starts the first item, which then runs as a writer job: a draft or a refresh proposal. Nothing is published. The schedule is off until days are chosen, can be paused, and is checked every 15 minutes; a slot missed by more than a day is skipped. Every started item spends DataForSEO and AI credit within the monthly caps. The queue holds up to 100 items.
+Tick rows on **Opportunities** and use **Add to queue**. Write queues a new article and Refresh queues an audit of an existing post. Open **Content → Schedule → Manage** and select **Schedule** to set weekly times in your browser’s time zone, draft length, and formats. The calendar displays those occurrences in UTC. Drag a keyword from the Writing Queue onto a future slot, or select the keyword and click a time. Move it to a different slot to reschedule or return it to the queue to remove its date. Past calendar entries use publication dates from EmDash.
 
-**Automation** (Queue page, all off by default, each stopped by Pause):
+Reserved items use their assigned slots. Other queued keywords take the next open slot in queue order. Returning an item from the calendar clears its date until you assign it again. Each slot starts a draft or refresh proposal, and **Manage → Automation** controls publishing. New drafts rotate through the selected formats. Reorder items, remove them, or choose **Start now** on Content. Writing slots are checked every minute while the schedule is active, and a slot missed by more than a day is skipped. Every started item spends Treg and AI credit within the monthly caps. The queue holds up to 100 items.
+
+Open **SEO checklist** in a saved post’s **Settings** sidebar. **Recheck current draft** reads edits to the title, excerpt and body. The checklist uses the site audit’s editorial targets. Automated publication has additional checks below.
+
+The Writing Queue adds image placeholders to new drafts. In **Draft images** in the **SEO tools** editor panel, you can find a replacement through Wikimedia Commons or Treg, or generate an image through the provider configured under **Settings → AI Settings**. Save the draft to keep the replacement. Auto-publishing requires an image and resolved placeholders.
+
+**Automation** (in the Manage dialog, all off by default, each stopped by Pause):
 
 - **Fill the queue**: when fewer than the chosen number of items wait, the best opportunities with a click estimate are added, skipping a keyword that overlaps a post or queued item we already have and any post refreshed in the last 60 days.
+- **Research new keywords** works with auto-fill and an active weekly schedule. When the queue is below its target, it researches up to one site-profile seed per UTC day, using Treg and the configured AI budget. Results appear in Keyword Research history. Eligible ideas compete for open writing slots using the usual relevance, click estimates and overlap rules.
 - **Publish drafts that pass the checks**: a draft is published after the hold time, at most the chosen number a week. Checks: 600 or more words, two or more headings, the keyword mentioned, a title up to 70 characters, a 50 to 170 character description, no `[source needed]`, no placeholder text, only HTTPS or published internal links, and no near copy of a published title. A draft that fails stays a draft with the reasons listed; **Publish now** overrides. Needs a host that lets plugins publish.
 - **Refresh posts that earn nothing**: posts are read at 28 and 56 days from Search Console. One with under 5 clicks that ranks below 20 is queued first for a refresh audit, and when it finishes the proposal's missing sections and description are added to the live post (a failure leaves the proposal in the editor panel).
 - **Learned weights**: per intent, real clicks against the estimate (needs 3 posts, kept between 0.5 and 1.5) adjust how rows are ranked.
@@ -72,7 +79,7 @@ AI output is only ever saved as a **new draft**, or proposed as an editor patch 
 | Task | When | Notes |
 | --- | --- | --- |
 | Writer and refresh jobs | every minute | one step per run |
-| Content queue | every 15 minutes | fills the queue when on, starts the first item when a slot is due |
+| Content queue | every minute | starts items when slots are due and fills the queue every 15 minutes when enabled |
 | Auto-publish | every 30 minutes | checks queued drafts, publishes when on, applies finished refreshes |
 | Post results | daily | reads posts at 28 and 56 days, queues refreshes, learns weights |
 | Rank checks | every 10 minutes | collects results, queues keywords older than 22 hours |
@@ -83,13 +90,13 @@ AI output is only ever saved as a **new draft**, or proposed as an editor patch 
 | Digest | 08:00 on the chosen weekday | |
 | URL Inspection | every 15 minutes | 5 per run, 50 a day, each post weekly |
 | Speed | every 20 minutes | one of the top 20 pages, each weekly |
-| Crawl | hourly check | starts monthly (billed, once DataForSEO is set up), up to 500 pages |
+| Crawl | hourly check | starts monthly (billed, once Treg is set up), up to 500 pages |
 | Keyword refresh | 07:30 daily check | monthly (billed), only after the first refresh by hand |
 | Backlink refresh | 07:45 daily check | monthly (billed), only with backlinks on and after the first refresh by hand |
 
 ## Local development
 
-Requirements: Node 22+, an EmDash 1.5+ site, DataForSEO API credentials, a key for an AI provider.
+Requirements: Node 22+, an EmDash 1.5+ site, a Treg token, a key for an AI provider.
 
 ```bash
 npm install
@@ -127,22 +134,26 @@ npm run dev
 
 The admin pages are styled with the classes already in the EmDash admin stylesheet, so no extra CSS build is needed.
 
+### Admin typography
+
+Match the EmDash dashboard by keeping plugin admin text at **13px or smaller**. Apply the limit to headings, metric values, controls, dialogs, and chart labels and tooltips. Use font weight and spacing for visual hierarchy.
+
 ## Configure
 
 - **Domain**: taken from the site URL in the CMS settings. A local site URL is ignored, and the Search Console property is used instead.
-- **DataForSEO**: connect with your own account (API login and password), or through [Treg](https://treg.to) with a team token (agent token or dashboard API key). Treg relays the same requests, bills its own prepaid balance and sees what is sent. Through Treg the account balance is not shown, and queued rank checks are asked for one by one (up to 10 per run).
+- **Treg**: connect with a team token (agent token or dashboard API key). Requests are billed to your prepaid balance. Queued rank checks are polled individually, up to 10 per run. [Treg](https://treg.to)
 - **AI Provider**: presets for Anthropic, OpenAI and OpenRouter, or any OpenAI-compatible endpoint (https, public address). For OpenRouter and custom endpoints choose the structured output mode the model supports, then use **Check connection** (it sends one tiny request per model). Changing provider or endpoint removes the saved key.
 - **Editor panel collections** are fixed in `src/manifest.ts` (`blog`, `posts`). Edit that list and bump the version.
 - **Draft collection** and **Tracked collections** default to `blog`. The body field is detected from the schema: a `portableText` field gets Portable Text; a `text` field named `content` or `body` gets Markdown.
 - **Google**: create a Cloud service account and enable the Search Console API (and, optionally, the Google Analytics Data API). Add the account's email as a user of the Search Console property and as a Viewer of the GA4 property. Paste the JSON key, the property (`sc-domain:example.com`) and the GA4 property ID.
 - **Speed**: an API key with the Chrome UX Report API and PageSpeed Insights API enabled.
-- **Budget**: monthly caps for DataForSEO spend (from the `cost` in each response) and LLM tokens. When a cap is reached, billed calls fail and jobs wait. **Ranked keywords per refresh** (default and maximum 1,000) limits the keyword refresh, which DataForSEO bills per row.
-- **Backlinks** (DataForSEO section, off by default): with your own DataForSEO account, the Backlinks API needs a separate subscription with a monthly minimum. Treg bills per call from its prepaid balance; it may not relay every backlink endpoint, and a section that cannot be read is reported on the page and left out.
+- **Budget**: monthly caps for Treg spend (from the `cost` in each response) and LLM tokens. When a cap is reached, billed calls fail and jobs wait. **Ranked keywords per refresh** (default and maximum 1,000) limits the keyword refresh, which Treg bills per row.
+- **Backlinks** (Treg section, off by default): Treg bills each call against your prepaid balance. If a backlink endpoint is unavailable through Treg, the page reports the error and omits that section.
 - **Digest**: sent through a Mailflare send API (URL, API key, sender address, mailbox ID). Sending through the site's EmDash mailer is disabled: the plugin does not request `email:send`.
 - Settings has a menu on the right that switches between sections. Under every field a "See …" link shows what it is and where to get it.
 - **Activity log** (bottom of Settings) shows the latest run of each task. It loads when opened.
 - Use **Settings → Check each API** to see which permission is missing.
-- DataForSEO prices change; check the current list before setting caps.
+- Treg prices change; check the current list before setting caps.
 
 ## Upgrading from 0.3
 
@@ -167,15 +178,15 @@ This is a native plugin: it runs inside the site's Worker, **not in a sandbox**.
 | `content:write` | Create AI drafts (and set their slug) |
 | `schema:read` | Detect body fields and URL patterns |
 | `admin.editor-draft:read` / `patch` | Editor panel suggestions |
-| `network:request:unrestricted` | DataForSEO (or Treg), Google (OAuth, Search Console, GA4, PageSpeed, CrUX), your sitemap, the Mailflare host and the AI endpoint set in Settings, which can be any public host |
+| `network:request:unrestricted` | Treg, Google (OAuth, Search Console, GA4, PageSpeed, CrUX), your sitemap, the Mailflare host and the AI endpoint set in Settings, which can be any public host |
 
 ## Limits and behaviour
 
 - Jobs run one step per invocation to stay within request time limits. A draft takes about 8 to 12 minutes through cron, depending on length.
 - Slow API responses can still time out. A step is tried 3 times, then the job shows **Retry**.
-- A rate limit (HTTP 429, or DataForSEO 40202/40209) pauses that service until the retry time.
+- A rate limit (HTTP 429, or API status 40202/40209) pauses that service until the retry time.
 - A keyword refresh reads the top ranked keywords only, metrics for up to 700 Search Console queries, and ideas from your profile's seeds and pillars.
-- Backlink lists are capped to the top rows DataForSEO returns, not a full export.
+- Backlink lists are capped to the top rows Treg returns, not a full export.
 - At most 30 buyer questions and 20 keyword lists of 200 keywords.
 - On-page checks cover up to 200 published entries across 5 collections. Orphan and link counts consider links inside entry bodies only, not navigation or index pages.
 - Page paths for links and the sitemap check come from each collection's URL pattern.

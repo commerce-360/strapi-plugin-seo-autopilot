@@ -1,5 +1,5 @@
 /**
- * The site audit in three levels: on-page checks (local content), crawl (DataForSEO OnPage)
+ * The site audit in three levels: on-page checks (local content), crawl (Treg OnPage)
  * and speed (CrUX field data, PageSpeed as fallback). Plus URL Inspection per post.
  */
 import type { PluginContext } from "emdash";
@@ -10,13 +10,16 @@ import { errorMessage, RateLimitError } from "../lib/http";
 import { bodyAnchors, bodyLinks, firstParagraph, imagesWithoutAlt, internalPath, isGenericAnchor, linkIdeas, mentions, orphans } from "../lib/links";
 import { loadSettings } from "../lib/settings";
 import { hashId, now, queryAll, replaceRows, store } from "../lib/store";
-import type { HealthLevel, HealthSummary, Issue, LinkNode, Settings } from "../types";
-import { crawlReport, hasDataForSeo, startCrawl, type CrawlLink, type CrawlPage } from "./dataforseo";
+import type { ContentInfo, HealthLevel, HealthSummary, Issue, LinkNode, Settings } from "../types";
+import { aeoChecks, headingsOf } from "./aeo";
+import { recordCrawl } from "./audit-history";
+import { crawlReport, hasTregToken, startCrawl, type CrawlLink, type CrawlPage } from "./treg";
 import { cruxVitals, daysAgo, googleToken, gscEnabled, inspectUrl, labVitals, type Vitals } from "./google";
 import { registerEntries } from "./register";
 
 export const healthKey = (level: HealthLevel) => `health:${level}`;
 export const LINKS_KEY = "health:links";
+export const CONTENT_KEY = "health:content";
 export const LINK_IDEAS_KEY = "health:link-ideas";
 const CRAWL_STATE = "health:crawl-task";
 const SPEED_STATE = "health:speed-pages";
@@ -86,6 +89,7 @@ export function onPageChecks(pages: Inspected[], domain: string, sitemap: Set<st
 
 	let checks = 0;
 	const found: Found[] = [];
+	const info: ContentInfo[] = [];
 	pages.forEach(({ item, keyword }, i) => {
 		const { entry, collection, path } = item;
 		const h1 = entryTitle(item);
@@ -105,9 +109,25 @@ export function onPageChecks(pages: Inspected[], domain: string, sitemap: Set<st
 		check("orphan", orphaned.has(path));
 		if (sitemap) check("not_in_sitemap", !sitemap.has(path), path, "error");
 		const body = bodies[i];
+		const text_ = body === null || body === undefined ? "" : bodyToText(body);
+		const aeo = aeoChecks({ text: text_, description });
+		info.push({
+			path,
+			collection,
+			id: entry.id,
+			title: h1,
+			seoTitle: title,
+			description,
+			words: text_.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length,
+			headings: headingsOf(text_),
+			internalLinks: nodes[i]!.out.filter((p) => p !== path).length,
+			updatedAt: entry.updatedAt,
+			aeoScore: aeo.score,
+			aeo: aeo.checks,
+		});
 		// Entries without a body field are not judged on their body.
 		if (body === null || body === undefined) return;
-		const plain = bodyToText(body);
+		const plain = text_;
 		const words = plain.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 		const missingAlt = imagesWithoutAlt(body);
 		check("thin_content", words < 300, `${words} words`);
@@ -124,7 +144,7 @@ export function onPageChecks(pages: Inspected[], domain: string, sitemap: Set<st
 	});
 	const score = checks ? Math.round(((checks - found.length) / checks) * 100) : 100;
 	const texts = nodes.map((node, i) => ({ path: node.path, out: node.out, text: bodyToText(bodies[i]) }));
-	return { found, nodes, score, texts };
+	return { found, nodes, score, texts, info };
 }
 
 /** Paths listed in the sitemap (and its first few child sitemaps). Null when it cannot be read. */
@@ -163,6 +183,7 @@ export async function runOnPage(ctx: PluginContext): Promise<string> {
 	);
 	await saveIssues(ctx, "onpage", result.found);
 	await ctx.kv.set(LINKS_KEY, result.nodes);
+	await ctx.kv.set(CONTENT_KEY, result.info);
 	const published = new Set(result.nodes.map((n) => n.path));
 	// The busiest pages first, so the cap keeps the links worth most.
 	const targets = snapshots
@@ -223,6 +244,7 @@ export function crawlIssues(pages: CrawlPage[], links: CrawlLink[], chains: { ch
 interface CrawlState {
 	id: string;
 	startedAt: string;
+	domain?: string;
 }
 
 /**
@@ -230,7 +252,7 @@ interface CrawlState {
  */
 export async function crawlStep(ctx: PluginContext, force = false): Promise<string> {
 	const s = await loadSettings(ctx);
-	if (!s.targetDomain || !hasDataForSeo(s)) return "Add DataForSEO credentials, and a site URL in the CMS settings";
+	if (!s.targetDomain || !hasTregToken(s)) return "Add a Treg token and a site URL in the CMS settings";
 	const state = await ctx.kv.get<CrawlState>(CRAWL_STATE);
 	if (state?.id) {
 		const report = await crawlReport(ctx, s, state.id);
@@ -242,19 +264,28 @@ export async function crawlStep(ctx: PluginContext, force = false): Promise<stri
 		}
 		const found = crawlIssues(report.pages, report.links, report.chains);
 		await saveIssues(ctx, "crawl", found);
+		const completedAt = now();
+		const domain = state.domain ?? s.targetDomain;
+		await recordCrawl(ctx, domain, {
+			id: state.id,
+			date: completedAt,
+			score: report.score == null ? null : Math.max(0, Math.min(100, Math.round(report.score))),
+			partial: report.partial,
+		}, report.pages, found);
 		await ctx.kv.set(healthKey("crawl"), {
-			updatedAt: now(),
+			domain,
+			updatedAt: completedAt,
 			score: Math.round(report.score ?? 0),
 			pages: report.pages.length,
 			counts: countByType(found),
-		} satisfies HealthSummary);
+		} satisfies HealthSummary & { domain: string });
 		await ctx.kv.delete(CRAWL_STATE);
 		return `Crawl collected: ${found.length} issue(s)`;
 	}
 	const last = await ctx.kv.get<HealthSummary>(healthKey("crawl"));
 	const latest = Math.max(Date.parse(last?.updatedAt ?? "") || 0, Date.parse(state?.startedAt ?? "") || 0);
 	if (!force && Date.now() - latest < 30 * 86_400_000) return "No crawl due";
-	await ctx.kv.set(CRAWL_STATE, { id: await startCrawl(ctx, s, CRAWL_PAGES), startedAt: now() } satisfies CrawlState);
+	await ctx.kv.set(CRAWL_STATE, { id: await startCrawl(ctx, s, CRAWL_PAGES), startedAt: now(), domain: s.targetDomain } satisfies CrawlState);
 	return "Crawl started. Results arrive in a few minutes.";
 }
 

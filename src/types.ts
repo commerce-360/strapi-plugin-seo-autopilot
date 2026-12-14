@@ -1,11 +1,10 @@
 import type { JsonMode, Provider } from "./lib/providers";
+import type { ImageSettings } from "./lib/image-provider-types";
+import type { WeeklyQueueSlot } from "./lib/queue-schedule-types";
 
-export interface Settings {
-	/** DataForSEO with its own account, or through the Treg proxy. */
-	dataforseoVia: "direct" | "treg";
+export interface Settings extends ImageSettings {
+	/** Token for Treg SEO data requests. */
 	tregToken: string;
-	dataforseoLogin: string;
-	dataforseoPassword: string;
 	llmProvider: Provider;
 	/** From the preset, or typed for an OpenAI-compatible endpoint. */
 	llmBaseUrl: string;
@@ -47,14 +46,20 @@ export interface Keyword {
 	volume: number | null;
 	difficulty: number | null;
 	intent: string | null;
+	/** Cost per click in USD, from keyword research. */
+	cpc?: number | null;
+	/** Monthly searches of the last 12 months, oldest first. */
+	trend?: { month: string; volume: number }[];
+	/** Whether Google shows an AI Overview for it. */
+	aiOverview?: boolean;
 }
 
 export type CitedFeature = "ai_overview" | "featured_snippet";
 
-/** One keyword from DataForSEO: what we rank for, or the metrics of a Search Console query. */
+/** One keyword from Treg: what we rank for, or the metrics of a Search Console query. */
 export interface KeywordRecord extends Keyword {
 	cpc: number | null;
-	/** Null when DataForSEO does not report us ranking for it. */
+	/** Null when Treg does not report us ranking for it. */
 	position: number | null;
 	/** Position at the refresh before, to show movement. */
 	previousPosition: number | null;
@@ -187,7 +192,8 @@ export type DraftBlock =
 	| { type: "heading"; level: 2 | 3; text: string }
 	| { type: "paragraph"; text: string }
 	| { type: "list"; ordered: boolean; items: string[] }
-	| { type: "callout"; text: string };
+	| { type: "callout"; text: string }
+	| import("./lib/draft-image-types").DraftImagePlaceholder;
 
 export interface Brief {
 	title: string;
@@ -196,7 +202,7 @@ export interface Brief {
 	slug: string;
 	intent: string;
 	entities: string[];
-	outline: { heading: string; points: string[] }[];
+	outline: { heading: string; points: string[]; evidence?: import("./services/writer-types").WriterEvidence[] }[];
 }
 
 export interface Research {
@@ -207,9 +213,11 @@ export interface Research {
 	clusters?: Cluster[];
 	serp: SerpResult[];
 	questions: string[];
+	/** Domains the AI Overview of the seed keyword cites. */
+	aiOverview?: { domains: string[] };
 }
 
-export type JobStatus = "queued" | "done" | "failed";
+export type JobStatus = "queued" | "done" | "failed" | "brief_ready";
 export type JobStep = "serp" | "pages" | "brief" | "write" | "save" | "analyze";
 
 export interface PageRef {
@@ -224,6 +232,7 @@ export interface Job {
 	createdAt: string;
 	updatedAt: string;
 	lockedUntil: number;
+	processing?: boolean;
 	attempts: number;
 	keyword: string;
 	cluster: Keyword[];
@@ -234,8 +243,12 @@ export interface Job {
 	section?: number;
 	/** Audit target, `collection:entryId`. */
 	postKey?: string;
+	/** Sources shown with the brief. */
+	sources?: PageRef[];
+	holdBrief?: boolean;
 	/** Writer options. */
 	format?: ArticleFormat;
+	imagePrompts?: boolean;
 	sections?: number;
 	notes?: string;
 	/** Published pages offered to the model as internal link targets. */
@@ -257,6 +270,8 @@ export interface QueueItem {
 	/** Tracked post to refresh. Empty for a new article. */
 	postKey: string;
 	addedAt: string;
+	/** Reserved UTC start time. Null keeps a returned item in the queue until it is assigned again. */
+	scheduledAt?: number | null;
 	/** Estimated extra clicks a month, and the intent, kept to learn from the result. */
 	gain?: number | null;
 	intent?: string | null;
@@ -270,10 +285,17 @@ export interface ContentQueue {
 	days: number[];
 	/** Hour of each slot, UTC. */
 	hour: number;
+	/** Absent on queues that still use the original weekday and hour settings. */
+	weeklySlots?: WeeklyQueueSlot[];
+	/** Time zone of the weekly wall-clock times. Existing schedules default to UTC. */
+	scheduleTimeZone?: string;
 	format: ArticleFormat;
+	formats?: ArticleFormat[];
+	formatCursor?: number;
 	sections: number;
 	/** Fill the queue from the best opportunities when it holds fewer than `fillBelow`. */
 	autoFill: boolean;
+	autoResearch?: boolean;
 	fillBelow: number;
 	/** Publish drafts that pass the checks, after `holdHours`, at most `maxPerWeek` a week. */
 	autoPublish: boolean;
@@ -454,7 +476,7 @@ export interface HealthSummary {
 	note?: string;
 }
 
-/** DataForSEO spend and LLM tokens for one month. Money is in millionths of a dollar. */
+/** Treg spend and LLM tokens for one month. Money is in millionths of a dollar. */
 export interface Spend {
 	month: string;
 	microUsd: number;
@@ -538,3 +560,62 @@ export interface SharedKeyword extends Keyword {
 }
 
 export type ArticleFormat = "article" | "how-to" | "comparison" | "list";
+
+/** One rule-based answer-readiness check of a page. */
+export interface AeoCheck {
+	id: string;
+	label: string;
+	ok: boolean;
+	/** Share of the score this check carries. */
+	weight: number;
+	/** What to do when it fails. */
+	tip: string;
+}
+
+/** What the on-page audit read from one published entry, kept for the Content and Pages views. */
+export interface ContentInfo {
+	path: string;
+	collection: string;
+	id: string;
+	title: string;
+	seoTitle: string;
+	description: string;
+	words: number;
+	headings: { level: number; text: string }[];
+	internalLinks: number;
+	updatedAt: string;
+	/** Rule-based estimate, 0 to 100. */
+	aeoScore: number;
+	aeo: AeoCheck[];
+}
+
+export type Sentiment = "positive" | "neutral" | "negative";
+export type MentionKind = "review" | "question" | "recommendation" | "discussion";
+
+/** A web page that mentions the brand, from Treg Content Analysis. */
+export interface Mention {
+	url: string;
+	domain: string;
+	platform: string;
+	title: string;
+	author: string;
+	/** Text around the mention. */
+	snippet: string;
+	/** ISO date; the fetch date when the page has none. */
+	publishedAt: string;
+	sentiment: Sentiment;
+	/** The model's own probability of that sentiment, 0 to 1. */
+	confidence: number;
+	kind: MentionKind;
+	/** Brand terms found in the text. */
+	terms: string[];
+	/** Treg rank of the page, 0 to 1000. */
+	rank: number;
+	fetchedAt: string;
+}
+
+export interface MentionFlags {
+	read?: boolean;
+	saved?: boolean;
+	ignored?: boolean;
+}
