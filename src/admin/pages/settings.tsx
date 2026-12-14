@@ -573,7 +573,7 @@ export function Sections({ data, ready, busy, run, active }: {
 							/>
 						</Item>
 						<Item help={HELP.mailflareUrl}>
-							<Input className="w-full" label="Mailflare URL" placeholder="https://team.mailflare.co" {...field("mailflareUrl")} />
+							<Input className="w-full" label="Mailflare URL" placeholder="https://team.cowork.inc" {...field("mailflareUrl")} />
 						</Item>
 						<Item help={HELP.mailflareKey}>
 							<Input className="w-full" label="Mailflare API key" {...secret(saved.mailflareKey)} {...field("mailflareKey")} />

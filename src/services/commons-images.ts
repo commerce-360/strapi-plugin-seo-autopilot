@@ -46,7 +46,7 @@ async function commonsImages(ctx: PluginContext, query: Record<string, string>):
 		...query,
 	}).toString();
 	const result = await requestJson<CommonsResponse>(ctx, "Wikimedia Commons", url.href, {
-		headers: { "Api-User-Agent": "Mailflare SEO Autopilot (https://mailflare.co/)" },
+		headers: { "Api-User-Agent": "Mailflare SEO Autopilot (https://cowork.inc/)" },
 	});
 	if (result.error) throw new Error(result.error.info || "Wikimedia Commons could not return images");
 	return (result.query?.pages ?? [])
