@@ -1,4 +1,13 @@
+import type { Core } from "@strapi/strapi";
+import type { Snapshot } from "./inventory";
+
 export type Mapping = {
+	// Host-defined population and text extraction only run on the server.
+	projection?: {
+		filters: Record<string, unknown>;
+		populate: Record<string, unknown>;
+		body: (entry: Record<string, unknown>) => string;
+	};
 	uid: string;
 	path: string;
 	slug?: string;
@@ -12,6 +21,10 @@ export type Mapping = {
 	publish?: boolean;
 };
 export type Site = {
+	auditOnly?: boolean;
+	loadInspections?: (
+		strapi: Core.Strapi,
+	) => Promise<{ current: Snapshot; previous?: Snapshot; note?: string } | null>;
 	origin: string;
 	collections: Record<string, Mapping>;
 	inventoryFile?: string;
@@ -28,7 +41,7 @@ export const defaults: Config = { sites: {} };
 export function validate(config: Config) {
 	for (const [id, site] of Object.entries(config.sites)) {
 		if (!/^[a-z0-9][a-z0-9.-]{0,62}$/.test(id)) throw new Error("Invalid SEO site identifier");
-		for (const flag of [site.network, site.cron, site.useStrapiEmail]) {
+		for (const flag of [site.network, site.cron, site.useStrapiEmail, site.auditOnly]) {
 			if (flag !== undefined && typeof flag !== "boolean") throw new Error("Set site flags to true or false");
 		}
 		if (
@@ -37,6 +50,10 @@ export function validate(config: Config) {
 		) {
 			throw new Error("Using the Strapi mailer requires network access and a host-managed digestTo address");
 		}
+		if (site.auditOnly && (site.network || site.cron))
+			throw new Error("Audit-only sites require manual local runs");
+		if (site.loadInspections && typeof site.loadInspections !== "function")
+			throw new Error("Invalid inspection reader");
 		for (const origin of [site.origin, ...(site.allowOrigins ?? [])]) {
 			const u = new URL(origin);
 			if (u.origin !== origin || u.protocol !== "https:") throw new Error("Configure an exact HTTPS origin");
@@ -59,6 +76,14 @@ export function validate(config: Config) {
 					))
 			)
 				throw new Error("Use simple equality fields for the site scope");
+			if (m.locale === "*" && !site.auditOnly) throw new Error("All-locale reads require audit-only mode");
+			if ((m.projection || site.auditOnly) && (m.drafts || m.publish))
+				throw new Error("Read-only mappings cannot write drafts or publish");
+			if (
+				m.projection &&
+				(m.scope || !m.projection.filters || typeof m.projection.body !== "function" || !m.projection.populate)
+			)
+				throw new Error("Invalid read-only projection");
 			if (m.publish && !m.drafts) throw new Error("Publishing requires an explicitly writable draft collection");
 		}
 	}

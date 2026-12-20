@@ -335,3 +335,88 @@ test("Google adapters use the selected property and keep provider errors out of 
 	);
 	assert.equal(calls, 3);
 });
+test("read-only projections use the host's relation filters, body and evidence", async (t) => {
+	const { config, strapi } = await fixture(t);
+	const site = config.sites.alpha;
+	site.auditOnly = true;
+	const m = site.collections.articles;
+	delete m.scope;
+	m.projection = {
+		filters: { site: { domain: "alpha.example" } },
+		populate: { parts: true },
+		body: (row) => String(row.parts),
+	};
+	site.loadInspections = async () => ({
+		current: { observedAt: "2026-12-08", rows: [{ url: site.origin + "/guide", verdict: "indexed" }] },
+		note: "Sample",
+	});
+	validate(config);
+	strapi.documents = () => ({
+		findMany: async ({ filters, populate, status }: any) => {
+			assert.deepEqual(filters, m.projection!.filters);
+			assert.ok(populate.parts);
+			assert.equal(status, "published");
+			return [{ title: "One", documentId: "one", slug: "one", parts: "Public text", privateNotes: "omit" }];
+		},
+	});
+	const { content } = documents(strapi, site);
+	const pages = await content.list("articles", {});
+	assert.equal(pages.items[0].data.body, "Public text");
+	assert.equal(pages.items[0].data.privateNotes, undefined);
+	strapi.config = { get: () => config };
+	const handlers = plugin.controllers.autopilot({ strapi });
+	const http: any = {
+		request: { body: { site: "alpha", input: { action_id: "queue_pause" } } },
+		set() {},
+		forbidden() {
+			this.blocked = true;
+		},
+	};
+	await handlers.inventory(http);
+	assert.equal(http.body.data.note, "Sample");
+	assert.equal(http.body.data.rows[0].now, "Indexed");
+	await handlers.action(http);
+	assert.equal(http.blocked, true);
+	m.drafts = true;
+	assert.throws(() => validate(config));
+	await assert.rejects(content.create("articles", { title: "Refused" }));
+});
+test("translations with the same document ID have separate audits and checklists", async (t) => {
+	const { config, strapi } = await fixture(t);
+	const site = config.sites.alpha;
+	site.collections.articles.locale = "*";
+	assert.throws(() => validate(config));
+	site.auditOnly = true;
+	validate(config);
+	const docs = ["en", "pt-BR"].map((locale) => ({
+		documentId: "a",
+		locale,
+		site: "alpha",
+		title: locale,
+		slug: locale,
+		publishedAt: "2026-11-08",
+	}));
+	strapi.documents = () => ({
+		findMany: async ({ fields, locale }: any) => {
+			assert.equal(locale, "*");
+			assert.ok(fields.includes("locale"));
+			return docs;
+		},
+		findFirst: async ({ filters, locale }: any) =>
+			docs.find((d) => d.locale === locale && d.documentId === filters.$and[1].documentId),
+	});
+	const { content } = documents(strapi, site);
+	assert.deepEqual(
+		(await content.list("articles", {})).items.map((i: any) => i.id),
+		["a@en", "a@pt-BR"],
+	);
+	assert.equal((await content.get("articles", "a@pt-BR"))?.data.title, "pt-BR");
+	assert.equal(await content.get("articles", "a"), null);
+	strapi.config = { get: () => config };
+	const http: any = {
+		request: { body: { input: { uid: "api::article.article", documentId: "a", locale: "pt-BR" } } },
+		set() {},
+	};
+	await plugin.controllers.autopilot({ strapi }).editor(http);
+	assert.equal(http.body.data.entryId, "a@pt-BR");
+});

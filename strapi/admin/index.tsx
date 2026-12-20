@@ -1,7 +1,7 @@
 import type { ContentManagerPlugin } from "@strapi/content-manager/strapi-admin";
-import { lazy, Suspense } from "react";
-import type { StrapiApp } from "@strapi/strapi/admin";
-import { permissions } from "./client";
+import { lazy, Suspense, useState, useEffect } from "react";
+import { useRBAC, type StrapiApp } from "@strapi/strapi/admin";
+import { permissions, request } from "./client";
 
 const id = "seo-autopilot";
 const Panel = lazy(() => import("./panel"));
@@ -23,6 +23,37 @@ function Icon() {
 	);
 }
 
+type Match = { site: string; collection: string; entryId: string };
+function EditorPanel({ model, documentId, document }: { model: string; documentId?: string; document?: object }) {
+	const { allowedActions } = useRBAC(permissions);
+	const locale =
+		document && "locale" in document && typeof document.locale === "string" ? document.locale : undefined;
+	const [match, setMatch] = useState<Match | null>(null);
+	useEffect(() => {
+		let active = true;
+		setMatch(null);
+		if (allowedActions.canManage && documentId && model.startsWith("api::")) {
+			request<Match | null>("editor", { uid: model, documentId, locale })
+				.then((data) => {
+					if (active) setMatch(data);
+				})
+				.catch(() => {});
+		}
+		return () => {
+			active = false;
+		};
+	}, [model, documentId, locale, allowedActions.canManage]);
+	if (!allowedActions.canManage || !match) return null;
+	return {
+		title: "SEO Autopilot",
+		content: (
+			<Suspense fallback={null}>
+				<Panel key={match.entryId} {...match} />
+			</Suspense>
+		),
+	};
+}
+
 export default {
 	register(app: StrapiApp) {
 		app.addMenuLink({
@@ -36,18 +67,6 @@ export default {
 	},
 	bootstrap(app: StrapiApp) {
 		const manager = app.getPlugin("content-manager");
-		(manager.apis as Pick<ContentManagerPlugin, "addEditViewSidePanel">).addEditViewSidePanel([
-			({ model, documentId }: { model: string; documentId?: string }) =>
-				documentId && model.startsWith("api::")
-					? {
-							title: "SEO Autopilot",
-							content: (
-								<Suspense fallback={null}>
-									<Panel uid={model} id={documentId} />
-								</Suspense>
-							),
-						}
-					: null,
-		]);
+		(manager.apis as Pick<ContentManagerPlugin, "addEditViewSidePanel">).addEditViewSidePanel([EditorPanel]);
 	},
 };

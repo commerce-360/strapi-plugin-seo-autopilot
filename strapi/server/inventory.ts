@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
+import type { Core } from "@strapi/strapi";
 import type { Site } from "./config";
 
 type Inspection = {
@@ -11,7 +12,7 @@ type Inspection = {
 	kind?: string;
 	country?: string;
 };
-type Snapshot = { observedAt: string; rows: Inspection[] };
+export type Snapshot = { observedAt: string; rows: Inspection[] };
 
 function normalize(snapshot: Snapshot, site: Site) {
 	if (
@@ -95,14 +96,19 @@ export function compare(site: Site, current: Snapshot, previous?: Snapshot) {
 		),
 	};
 }
-export type Report = ReturnType<typeof compare>;
+export type Report = ReturnType<typeof compare> & { note?: string };
 
 async function read(file: string): Promise<Snapshot> {
 	const info = await stat(file);
 	if (!info.isFile() || info.size > 32 * 1024 * 1024) throw new Error("Expected an inspection file up to 32 MB");
 	return JSON.parse(await readFile(file, "utf8"));
 }
-export async function inventory(site: Site) {
+export async function inventory(site: Site, strapi: Core.Strapi): Promise<Report | null> {
+	if (site.loadInspections && !site.inventoryFile) {
+		const report = await site.loadInspections(strapi);
+		if (!report) return null;
+		return { ...compare(site, report.current, report.previous), note: report.note };
+	}
 	if (!site.inventoryFile) return null;
 	return compare(
 		site,

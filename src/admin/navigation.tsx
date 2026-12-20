@@ -95,6 +95,8 @@ export function Bar() {
 	const tabStyle = (selected: boolean) =>
 		`rounded-lg px-3 text-sm ${selected ? "bg-kumo-tint font-medium text-kumo-link" : "text-kumo-default"}`;
 
+	if (currentSite().auditOnly) return <style ref={anchor}>{FRAME + STYLES}</style>;
+
 	const nav = (
 		<nav ref={menu} className="seo-main-nav" aria-label="SEO Autopilot">
 			{Object.entries(TABS).map(([id, { label, Icon }]) => (

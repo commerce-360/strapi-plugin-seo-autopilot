@@ -223,7 +223,7 @@ function InternalLinks({ data: { links, issues } }: { data: Views["health"] }) {
 				/>
 			)}
 			<div>
-				<PageLink page="opportunities">Pages that should link to each other</PageLink>
+				{!currentSite().auditOnly && <PageLink page="opportunities">Pages that should link to each other</PageLink>}
 			</div>
 			<Note>From the content of published posts, updated by the on-page check. Menus and templates are not counted.</Note>
 		</Card>
