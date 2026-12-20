@@ -1,0 +1,139 @@
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import type { Core } from "@strapi/strapi";
+import type { PluginContext } from "emdash";
+import type { Knex } from "knex";
+import { SETTINGS_SCHEMA } from "../../src/manifest";
+import { collection, storage } from "./store";
+import { documents } from "./content";
+import { siteFor, type Site, type Config } from "./config";
+
+function encryptionKey(key?: string) {
+	if (!key || !/^[a-fA-F0-9]{64}$/.test(key))
+		throw new Error("Configure a 32-byte hex encryption key before saving credentials.");
+	return Buffer.from(key, "hex");
+}
+
+export function settingsFor(db: Knex, id: string, config: Config) {
+	const site = siteFor(config, id);
+	const keys = Object.keys(site.collections);
+	const defaults = {
+		trackedCollections: keys.join(","),
+		draftCollection: keys.find((k) => site.collections[k].drafts) || keys[0],
+	};
+	const store = collection(db, id, "settings");
+	const secret = (key: string) => SETTINGS_SCHEMA[key as keyof typeof SETTINGS_SCHEMA]?.type === "secret";
+	function decrypt(key: string, value: any) {
+		if (!secret(key)) return value;
+		const decipher = createDecipheriv(
+			"aes-256-gcm",
+			encryptionKey(config.encryptionKey),
+			Buffer.from(value.iv, "base64"),
+		);
+		decipher.setAAD(Buffer.from(JSON.stringify([id, key])));
+		decipher.setAuthTag(Buffer.from(value.tag, "base64"));
+		return JSON.parse(
+			Buffer.concat([decipher.update(Buffer.from(value.data, "base64")), decipher.final()]).toString(),
+		);
+	}
+	async function list() {
+		const { items } = await store.query();
+		const saved = Object.fromEntries(items.map((r) => [r.id, decrypt(r.id, r.data)]));
+		return Object.entries({ ...defaults, ...saved, ...site.settings }).map(([key, value]) => ({ key, value }));
+	}
+	return {
+		list,
+		async get(key: string) {
+			return (await list()).find((item) => item.key === key)?.value;
+		},
+		async set(key: string, value: unknown) {
+			if (!Object.hasOwn(SETTINGS_SCHEMA, key)) throw new Error("Unknown setting");
+			if (Object.hasOwn(site.settings ?? {}, key)) {
+				if (value === site.settings?.[key]) return;
+				throw new Error(key + " is managed by the host");
+			}
+			if (key === "trackedCollections" || key === "draftCollection") {
+				const aliases = String(value)
+					.split(",")
+					.map((v) => v.trim())
+					.filter(Boolean);
+				if (aliases.some((alias) => !keys.includes(alias))) throw new Error("Choose configured collections only");
+			}
+			if (!secret(key)) return store.set(key, value);
+			const iv = randomBytes(12);
+			const cipher = createCipheriv("aes-256-gcm", encryptionKey(config.encryptionKey), iv);
+			cipher.setAAD(Buffer.from(JSON.stringify([id, key])));
+			const data = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
+			await store.set(key, {
+				iv: iv.toString("base64"),
+				tag: cipher.getAuthTag().toString("base64"),
+				data: data.toString("base64"),
+			});
+		},
+	};
+}
+
+const providers = [
+	"https://analyticsdata.googleapis.com",
+	"https://chromeuxreport.googleapis.com",
+	"https://oauth2.googleapis.com",
+	"https://pagespeedonline.googleapis.com",
+	"https://searchconsole.googleapis.com",
+	"https://www.googleapis.com",
+	"https://api.anthropic.com",
+	"https://api.openai.com",
+	"https://openrouter.ai",
+	"https://treg.to",
+	"https://commons.wikimedia.org",
+	"https://upload.wikimedia.org",
+];
+export function httpFor(site: Site) {
+	const allowed = new Set([...providers, ...(site.allowOrigins ?? [])]);
+	return {
+		async fetch(input: string, init: RequestInit = {}) {
+			const url = new URL(input);
+			const publicSite = url.origin === site.origin && !init.method && !init.headers;
+			if (!site.network || url.username || url.password || !(publicSite || allowed.has(url.origin))) {
+				throw new Error("External requests require an enabled site and an approved HTTPS origin");
+			}
+			const response = await fetch(url, {
+				...init,
+				redirect: "error",
+				signal: init.signal ?? AbortSignal.timeout(30000),
+			});
+			// Provider error bodies can include private payloads or account identifiers.
+			if (!response.ok) {
+				await response.body?.cancel();
+				return new Response(null, {
+					status: response.status,
+					headers: { "retry-after": response.headers.get("retry-after") ?? "60" },
+				});
+			}
+			return response;
+		},
+	};
+}
+
+export function context(strapi: Core.Strapi, config: Config, siteId: string, cron?: object): PluginContext {
+	const site = siteFor(config, siteId);
+	const db = strapi.db.connection;
+	const docs = documents(strapi, site);
+	return {
+		site: { url: site.origin },
+		url: (path: string) => new URL(path, site.origin).href,
+		settings: settingsFor(db, siteId, config),
+		kv: collection(db, siteId, "kv"),
+		storage: storage(db, siteId),
+		...docs,
+		cron,
+		http: site.network ? httpFor(site) : undefined,
+		email:
+			site.network && site.useStrapiEmail
+				? {
+						async send({ subject, text }: { subject: string; text: string }) {
+							await strapi.plugin("email").service("email").send({ to: site.settings!.digestTo, subject, text });
+						},
+					}
+				: undefined,
+		log: { warn: (message: string) => strapi.log.warn("[seo-autopilot/" + siteId + "] " + message) },
+	} as unknown as PluginContext;
+}

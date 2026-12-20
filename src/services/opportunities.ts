@@ -421,7 +421,7 @@ export function findOpportunities(data: OpportunityData, today = Date.now()): Op
 		add(
 			"broken_backlink",
 			{ subject: pagePath(link.to) || link.to, detail: `Linked from ${link.from}${link.status ? ` · status ${link.status}` : ""}`, note: `Linked from ${link.from}${link.status ? ` · status ${link.status}` : ""}`, size: 0 },
-			{ type: "url", label: "Add redirect", url: "/_emdash/admin/redirects" },
+			{ type: "url", label: "Check target", url: link.to },
 			{ type: "url", label: "Source", url: link.from },
 		);
 	}

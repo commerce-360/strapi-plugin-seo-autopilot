@@ -1,0 +1,46 @@
+import { getFetchClient } from "@strapi/strapi/admin";
+
+export type Site = {
+	id: string;
+	origin: string;
+	network: boolean;
+	cron: boolean;
+	collections: { alias: string; uid: string; locale?: string; drafts: boolean; publish: boolean }[];
+};
+export const permissions = [{ action: "plugin::seo-autopilot.manage", subject: null }];
+export async function request<T>(route: string, input?: unknown, site?: string) {
+	const response = await getFetchClient().post<{ data: T }>("/seo-autopilot/" + route, { input, site });
+	return response.data.data;
+}
+let current: Site;
+export const currentSite = () => current;
+let navigate: (to: string) => void;
+export function bind(site: Site, go: typeof navigate) {
+	current = site;
+	navigate = go;
+}
+export const post = <T>(route: string, input: unknown) => request<T>(route, input, current.id);
+const base = () => window.location.pathname.split("/plugins/seo-autopilot")[0];
+export function pageHref(page: string) {
+	const url = new URL(base() + "/plugins/seo-autopilot/" + page, window.location.origin);
+	url.searchParams.set("site", current.id);
+	return url.pathname + url.search + url.hash;
+}
+export function visitHref(path: string) {
+	const url = new URL(path, window.location.origin);
+	navigate(url.pathname.slice(base().length) + url.search + url.hash);
+}
+export const goTo = (page: string) => visitHref(pageHref(page));
+export function contentHref(alias: string, id: string) {
+	const mapping = current.collections.find((c) => c.alias === alias);
+	if (!mapping) return pageHref("pages");
+	const query = mapping.locale ? "?plugins[i18n][locale]=" + encodeURIComponent(mapping.locale) : "";
+	return (
+		base() +
+		"/content-manager/collection-types/" +
+		encodeURIComponent(mapping.uid) +
+		"/" +
+		encodeURIComponent(id) +
+		query
+	);
+}

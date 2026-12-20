@@ -1,3 +1,4 @@
+import { currentSite, visitHref } from "../../strapi/admin/client";
 import { LinkButton, type LinkButtonProps } from "@cloudflare/kumo";
 import { CalendarBlankIcon, ChartBarIcon, ChartLineUpIcon, ChatsIcon, FileTextIcon, GearIcon, GlobeIcon, LightbulbIcon, LinkSimpleIcon, MagnifyingGlassIcon, ShieldCheckIcon, SparkleIcon, TrophyIcon } from "@phosphor-icons/react";
 import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
@@ -29,7 +30,7 @@ const SUBPAGES: Record<string, Subpage> = {
 
 /** The bar stays in place while the page body scrolls. Only the tab strip scrolls horizontally. */
 export const FRAME = `
-.seo-page { display: flex; min-width: 0; flex-direction: column; height: calc(100% + 48px); margin: -24px; }
+.seo-page { display: flex; min-width: 0; flex-direction: column; height: 100%; min-height: 0; }
 .seo-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 24px; }
 .seo-bar { display: flex; min-width: 0; flex-shrink: 0; align-items: center; gap: 16px; padding: 12px clamp(8px, 3vw, 24px); border-bottom: 1px solid var(--color-kumo-line); }
 .seo-header-nav { display: flex; flex: 0 1 auto; min-width: 0; align-items: center; }
@@ -54,6 +55,7 @@ export const FRAME = `
 
 function currentPage() {
 	const page = window.location.pathname.split("/").filter(Boolean).at(-1) ?? "";
+	if (page === "seo-autopilot") return currentSite().network ? "dashboard" : "audit";
 	if (page === "queue") return "content";
 	if (page === "content-automation") return "content-schedule";
 	return page === "writer-job" ? "writer" : page;
@@ -63,7 +65,7 @@ function currentPage() {
 export function visit(event: MouseEvent<HTMLAnchorElement>) {
 	if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 	event.preventDefault();
-	window.history.pushState({}, "", event.currentTarget.href);
+	visitHref(event.currentTarget.href);
 }
 
 export function Bar() {

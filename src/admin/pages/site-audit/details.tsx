@@ -157,7 +157,7 @@ export function HistoricalAudit({ audit }: { audit: AuditRun }) {
 				...AUDIT_SEVERITIES.map((severity): [string, string] => [`${SEVERITY_LABELS[severity]}s`, number(totals[severity])]),
 			]} />
 			<Card>
-				<DataTable narrow columns={["Category", "Errors", "Warnings", "Notices", "Total"]} rows={AUDIT_CATEGORIES.map(({ key, label }) => ({
+				<DataTable narrow empty="No audit results" columns={["Category", "Errors", "Warnings", "Notices", "Total"]} rows={AUDIT_CATEGORIES.map(({ key, label }) => ({
 					key,
 					cells: [label, ...AUDIT_SEVERITIES.map((severity) => number(audit.categories[key][severity])), number(issueCount(audit.categories[key]))],
 				}))} />

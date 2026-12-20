@@ -51,7 +51,7 @@ export async function listPublished(ctx: PluginContext, collections: string[]) {
 				truncated = true;
 				break;
 			}
-			const result = await ctx.content!.list(collection, { where: { status: "published" }, limit: 50, cursor });
+			const result = await ctx.content!.list(collection, { where: { status: "published" }, limit: Math.min(50, MAX_ENTRIES - entries.length), cursor });
 			for (const entry of result.items) entries.push({ collection, entry, schema, path: entryPath(schema, entry) });
 			cursor = result.cursor;
 		} while (cursor);
@@ -90,6 +90,7 @@ export async function createDraft(
 		// Sites that store dates as strings (YYYY-MM-DD). The entry stays a draft.
 		if (field.slug === "publish_date" && field.type === "string") data[field.slug] = new Date().toISOString().slice(0, 10);
 	}
+	data.slug = slugify(brief.slug || brief.title);
 	const missing = schema.fields.filter((f) => f.required && data[f.slug] === undefined && f.default === undefined);
 	if (missing.length) {
 		throw new Error(`Cannot create a draft: required fields without a value: ${missing.map((f) => f.slug).join(", ")}`);
@@ -97,15 +98,6 @@ export async function createDraft(
 	if (schema.hasSeo) data.seo = { title: brief.seoTitle, description: brief.metaDescription };
 
 	const content = ctx.content as Required<ContentAccess>;
-	const slug = slugify(brief.slug || brief.title);
-	// EmDash 1.8 rejects `slug` on create. Save the draft from collection fields, then set the slug.
 	const created = await content.create(collection, data);
-	if (!slug || created.slug === slug) return { id: created.id, slug: created.slug };
-	try {
-		await content.update(collection, created.id, { slug });
-		return { id: created.id, slug };
-	} catch (error) {
-		ctx.log.warn("Could not set the draft slug", { collection, error: String(error) });
-		return { id: created.id, slug: created.slug };
-	}
+	return { id: created.id, slug: created.slug };
 }

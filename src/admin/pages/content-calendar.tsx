@@ -94,7 +94,7 @@ export function ContentCalendar({ data, busy, run, posts, month, view, onSchedul
 	const inQueue = data.queue.items;
 	const published = publishedByDay(posts, now);
 	const updates = scheduledUpdatesByDay(posts);
-	const descriptions = new Map(posts.map((post) => [`${post.collection}:${post.id}`, post.description] as const));
+	const descriptions = new Map<string,string | undefined>(posts.map((post) => [`${post.collection}:${post.id}`, post.description] as const));
 	const active = items.get(selected);
 	const activeSlot = active ? data.assignments[active.id] : undefined;
 
@@ -218,7 +218,7 @@ export function ContentCalendar({ data, busy, run, posts, month, view, onSchedul
 						className="seo-calendar-drawer-toggle" aria-label={drawer.label} aria-expanded={drawer.open}
 						aria-controls={drawerId} title={drawer.label} onClick={drawer.toggle} />
 					<CalendarDropZone className="seo-calendar-drawer-viewport" target={{ kind: "queue" }} disabled={!drawer.open || Boolean(busy)}>
-						<aside id={drawerId} aria-label="Writing queue" inert={!drawer.open} data-open={drawer.open || undefined}
+						<aside id={drawerId} aria-label="Writing queue" {...(!drawer.open ? { inert: "" } : {})} data-open={drawer.open || undefined}
 							className="seo-calendar-drawer bg-kumo-base">
 							<div className="seo-calendar-drawer-header">
 								<h3 className="ps-3 text-sm font-medium">Writing queue</h3>

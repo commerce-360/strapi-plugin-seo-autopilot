@@ -1,0 +1,69 @@
+export type Mapping = {
+	uid: string;
+	path: string;
+	slug?: string;
+	title?: string;
+	description?: string;
+	body?: string;
+	locale?: string;
+	// Same constraints for reads and for drafts. Use a site discriminator for a shared collection.
+	scope?: Record<string, string | boolean | number>;
+	drafts?: boolean;
+	publish?: boolean;
+};
+export type Site = {
+	origin: string;
+	collections: Record<string, Mapping>;
+	inventoryFile?: string;
+	previousInventoryFile?: string;
+	settings?: Record<string, string | number>;
+	allowOrigins?: string[];
+	network?: boolean;
+	cron?: boolean;
+	useStrapiEmail?: boolean;
+};
+export type Config = { sites: Record<string, Site>; encryptionKey?: string };
+export const defaults: Config = { sites: {} };
+
+export function validate(config: Config) {
+	for (const [id, site] of Object.entries(config.sites)) {
+		if (!/^[a-z0-9][a-z0-9.-]{0,62}$/.test(id)) throw new Error("Invalid SEO site identifier");
+		for (const flag of [site.network, site.cron, site.useStrapiEmail]) {
+			if (flag !== undefined && typeof flag !== "boolean") throw new Error("Set site flags to true or false");
+		}
+		if (
+			site.useStrapiEmail &&
+			(!site.network || typeof site.settings?.digestTo !== "string" || !site.settings.digestTo.trim())
+		) {
+			throw new Error("Using the Strapi mailer requires network access and a host-managed digestTo address");
+		}
+		for (const origin of [site.origin, ...(site.allowOrigins ?? [])]) {
+			const u = new URL(origin);
+			if (u.origin !== origin || u.protocol !== "https:") throw new Error("Configure an exact HTTPS origin");
+		}
+		for (const [alias, m] of Object.entries(site.collections)) {
+			if (!/^[a-z][a-z0-9-]*$/.test(alias) || !/^api::[\w-]+\.[\w-]+$/.test(m.uid) || !/^\/(?!\/)/.test(m.path))
+				throw new Error("Invalid SEO collection mapping");
+			if ([m.drafts, m.publish].some((flag) => flag !== undefined && typeof flag !== "boolean"))
+				throw new Error("Set collection permissions to true or false");
+			if (
+				m.scope !== undefined &&
+				(!m.scope ||
+					typeof m.scope !== "object" ||
+					Array.isArray(m.scope) ||
+					Object.entries(m.scope).some(
+						([key, value]) =>
+							!/^[A-Za-z][A-Za-z0-9_]*$/.test(key) ||
+							["id", "documentId", "publishedAt", "locale", "createdBy", "updatedBy"].includes(key) ||
+							!["string", "number", "boolean"].includes(typeof value),
+					))
+			)
+				throw new Error("Use simple equality fields for the site scope");
+			if (m.publish && !m.drafts) throw new Error("Publishing requires an explicitly writable draft collection");
+		}
+	}
+}
+export function siteFor(config: Config, id: string) {
+	if (!Object.hasOwn(config.sites, id)) throw new Error("Unknown SEO site");
+	return config.sites[id];
+}

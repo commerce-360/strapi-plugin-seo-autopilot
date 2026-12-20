@@ -1,46 +1,73 @@
 {
-	"name": "emdash-plugin-seo-autopilot",
-	"version": "0.5.0",
-	"private": true,
-	"type": "module",
-	"license": "MIT",
-	"main": "dist/index.js",
-	"exports": {
-		".": {
-			"types": "./src/index.ts",
-			"import": "./dist/index.js"
-		},
-		"./plugin": "./dist/plugin.js",
-		"./admin": "./dist/admin.js"
-	},
-	"files": [
-		"dist"
-	],
-	"scripts": {
-		"build": "tsdown",
-		"dev": "tsdown --watch",
-		"typecheck": "tsc --noEmit"
-	},
-	"peerDependencies": {
-		"@cloudflare/kumo": "^2.19.0",
-		"@phosphor-icons/react": "^2.1.10",
-		"echarts": "^6.0.0",
-		"emdash": ">=1.5.0",
-		"react": "^19.0.0",
-		"react-dom": "^19.0.0"
-	},
-	"devDependencies": {
-		"@cloudflare/kumo": "^2.19.0",
-		"@date-fns/tz": "^1.5.0",
-		"@dnd-kit/core": "^6.3.1",
-		"@emdash-cms/blocks": "^1.5.0",
-		"@phosphor-icons/react": "^2.1.10",
-		"@types/react": "^19.0.0",
-		"@types/react-dom": "^19.0.0",
-		"echarts": "^6.0.0",
-		"emdash": "^1.5.0",
-		"react": "^19.0.0",
-		"tsdown": "^0.20.3",
-		"typescript": "^5.9.0"
-	}
+  "name": "strapi-plugin-seo-autopilot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SEO Autopilot for Strapi 5. Site-specific audits, search visibility, editorial workflows and catalog recovery.",
+  "repository": "github:commerce-360/strapi-plugin-seo-autopilot",
+  "license": "MIT",
+  "strapi": {
+    "name": "seo-autopilot",
+    "kind": "plugin",
+    "displayName": "SEO Autopilot"
+  },
+  "exports": {
+    "./strapi-server": {
+      "require": "./dist/server/index.js",
+      "default": "./dist/server/index.js"
+    },
+    "./strapi-admin": {
+      "import": "./dist/admin/index.mjs",
+      "default": "./dist/admin/index.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "@strapi/strapi": "^5.61.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.26.0 || ^7.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/kumo": "2.19.0",
+    "@date-fns/tz": "1.5.0",
+    "@dnd-kit/core": "6.3.1",
+    "@dnd-kit/sortable": "10.0.0",
+    "@dnd-kit/utilities": "3.2.2",
+    "@emdash-cms/blocks": "1.6.0",
+    "@phosphor-icons/react": "2.1.10",
+    "@strapi/content-manager": "5.61.0",
+    "@strapi/strapi": "5.61.0",
+    "@tailwindcss/cli": "^4.1.0",
+    "@types/node": "^22",
+    "@types/react": "^18",
+    "@types/react-dom": "^18",
+    "better-sqlite3": "12.8.0",
+    "echarts": "6.1.0",
+    "emdash": "1.6.0",
+    "esbuild": "^0.27.0",
+    "knex": "^3.1.0",
+    "prettier": "3.9.9",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "react-router-dom": "7.18.7",
+    "styled-components": "^6.0.0",
+    "tailwindcss": "^4.1.0",
+    "tsx": "^4.20.0",
+    "typescript": "5.9.3",
+    "zod": "^4.0.0"
+  }
 }

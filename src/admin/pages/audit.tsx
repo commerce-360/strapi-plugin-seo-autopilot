@@ -1,3 +1,4 @@
+import { currentSite } from "../../../strapi/admin/client";
 import { Badge, Button, Meter, Tabs } from "@cloudflare/kumo";
 import { GlobeIcon } from "@phosphor-icons/react";
 import { useRef, useState } from "react";
@@ -11,7 +12,7 @@ import { auditDashboardData, formatAuditTime } from "./site-audit/utils";
 import { ActionButton, BarButton, Card, Count, DataTable, Hint, Note, Page, PagedTable, PageLink, Stat, TaskNote, TextLink } from "../ui";
 
 const LEVELS: { level: HealthLevel; title: string; note: string; action: string; label: string; task: "audit" | "crawl" | "speed" }[] = [
-	{ level: "onpage", title: "On-page", note: "Your published content. Free, daily.", action: "onpage_run", label: "Run", task: "audit" },
+	{ level: "onpage", title: "On-page", note: "Strapi content and internal links. Runs locally.", action: "onpage_run", label: "Run", task: "audit" },
 	{ level: "crawl", title: "Crawl", note: "Treg OnPage, up to 500 pages, monthly. Click again to collect results.", action: "crawl_run", label: "Crawl", task: "crawl" },
 	{ level: "speed", title: "Speed", note: "CrUX field data (lab run as fallback), top 20 pages by clicks, weekly. One page per click.", action: "speed_run", label: "Check", task: "speed" },
 ];
@@ -28,6 +29,11 @@ const GENERIC_LINK_COLUMNS = ["Page", "Links", "Action"];
 export function Audit() {
 	const { data, error, busy, run } = useView("health");
 	const audit = data && auditDashboardData(data);
+	if (!currentSite().network) {
+		return <Page data={data} error={error} afterSection={<h1 className="text-lg font-semibold">On-page audit</h1>}>
+			{(ready)=><Content data={ready} busy={busy} run={run} />}
+		</Page>;
+	}
 	const completedAt = audit?.archive.runs.at(-1)?.date ?? audit?.legacy?.updatedAt;
 	return (
 		<Page
@@ -74,8 +80,8 @@ function Content({ data, busy, run }: { data: Views["health"]; busy: string; run
 	const counts = Object.entries(summary?.counts ?? {}).sort((a, b) => b[1] - a[1]);
 	return (
 		<>
-			<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-				{LEVELS.map((item) => {
+			<div className={currentSite().network ? "grid grid-cols-1 gap-4 md:grid-cols-3" : "grid grid-cols-1"}>
+				{LEVELS.filter(item=>currentSite().network || item.level==="onpage").map((item) => {
 					const result = data.summaries[item.level];
 					return (
 						<Card key={item.level} title={item.title}>
@@ -87,9 +93,9 @@ function Content({ data, busy, run }: { data: Views["health"]; busy: string; run
 							<Note>{item.note}</Note>
 							<div className="flex flex-wrap gap-2">
 								<ActionButton id={item.action} busy={busy} run={run} primary size="sm">{item.label}</ActionButton>
-								<Button size="sm" variant={level === item.level ? "primary" : "secondary"} onClick={() => { setLevel(item.level); setType(""); }}>
+								{currentSite().network && <Button size="sm" variant={level === item.level ? "primary" : "secondary"} onClick={() => { setLevel(item.level); setType(""); }}>
 									Show issues
-								</Button>
+								</Button>}
 							</div>
 						</Card>
 					);
@@ -98,11 +104,11 @@ function Content({ data, busy, run }: { data: Views["health"]; busy: string; run
 			<TaskNote label={`${current.title} task`} status={data.tasks[current.task]} />
 			{summary?.note && <Note>{summary.note}</Note>}
 			<InternalLinks data={data} />
-			<div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+			{currentSite().network && <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
 				<Stat label="Indexed posts" value={data.inspected.indexed} />
 				<Stat label="Not indexed" value={data.inspected.notIndexed} note="Details on Performance" />
 				<Stat label="Not inspected yet" value={data.inspected.pending} />
-			</div>
+			</div>}
 			<Card title={`${current.title} issues by type`}>
 				<DataTable
 					empty={summary ? "No issues found." : "Run this check first."}

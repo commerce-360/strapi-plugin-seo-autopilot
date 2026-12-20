@@ -126,7 +126,7 @@ export function IssuesByCategory({ categories, counts, selected, open }: {
 									const description = `${label} · ${SEVERITY_LABELS[severity]} · ${number(row[severity])}`;
 									const color = TONES[SEVERITY_TONES[severity]];
 									return (
-										<Button key={severity} variant="ghost" className="sa-audit-segment" title={<span className="sa-audit-tooltip">{description}</span>} aria-label={description}
+										<Button key={severity} variant="ghost" className="sa-audit-segment" title={description} aria-label={description}
 											aria-pressed={selected?.category === key && selected.severity === severity}
 											style={{
 												width: `${row[severity] / max * 100}%`,

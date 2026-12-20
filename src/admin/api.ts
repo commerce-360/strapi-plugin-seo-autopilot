@@ -1,15 +1,10 @@
 import { useKumoToastManager } from "@cloudflare/kumo";
-import { apiFetch, parseApiResponse } from "emdash/plugin-utils";
+import { goTo, post } from "../../strapi/admin/client";
+export { goTo, post, contentHref, pageHref } from "../../strapi/admin/client";
 import { useCallback, useEffect, useState } from "react";
 import type { ActionResult } from "../api";
-import { ID } from "../manifest";
+
 import type { ViewName, Views } from "../views";
-
-export const pageHref = (page: string) => `/_emdash/admin/plugins/${ID}/${page}`;
-export const contentHref = (collection: string, id: string) => `/_emdash/admin/content/${collection}/${id}`;
-
-/** Changes page without reloading the admin: its router watches history.pushState. */
-export const goTo = (page: string) => window.history.pushState({}, "", pageHref(page));
 
 /** What the Writer is opened with. */
 export interface Prefill {
@@ -60,15 +55,6 @@ export function useNav() {
 		};
 	}, []);
 	return nav;
-}
-
-export async function post<T>(route: string, body: unknown): Promise<T> {
-	const response = await apiFetch(`/_emdash/api/plugins/${ID}/${route}`, {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify(body),
-	});
-	return parseApiResponse<T>(response, "Request failed");
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : "Request failed");

@@ -1,0 +1,175 @@
+@import "@cloudflare/kumo/styles/tailwind";
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+/* Keep utilities unlayered so the host's button reset cannot erase their padding. */
+@import "tailwindcss/utilities.css" source(none);
+@source "../../node_modules/@cloudflare/kumo/dist/**/*.js";
+@source "../../src/admin";
+@source "./";
+:root {
+	color-scheme: light dark;
+	color: var(--text-color-kumo-default);
+	font:
+		14px/1.5 system-ui,
+		sans-serif;
+}
+.sap-frame {
+	display: grid;
+	grid-template-rows: auto minmax(0, 1fr);
+	height: 100dvh;
+	min-width: 0;
+	background: var(--color-kumo-ground);
+}
+.sap-strip {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	padding: 14px 22px;
+	gap: 12px;
+	background: var(--color-kumo-base);
+	border-bottom: 1px solid var(--color-kumo-line);
+}
+.sap-strip strong {
+	font-weight: 650;
+	font-size: 16px;
+	letter-spacing: -0.035em;
+}
+.sap-strip small {
+	color: var(--text-color-kumo-subtle);
+	font-size: 12px;
+	margin-right: auto;
+}
+.sap-strip a {
+	padding: 6px 10px;
+	border-radius: 8px;
+	text-decoration: none;
+	color: var(--text-color-kumo-link);
+	font-size: 13px;
+}
+.sap-strip [aria-current] {
+	background-color: var(--color-kumo-tint);
+}
+.sap-strip select,
+.sap-fields > * {
+	border: 1px solid var(--color-kumo-line);
+	border-radius: 7px;
+	padding: 7px 10px;
+	color: inherit;
+	background: var(--color-kumo-base);
+}
+.sap-report {
+	padding: clamp(12px, 3vw, 36px);
+	overflow: auto;
+}
+.sap-report h1 {
+	font-size: 28px;
+	font-weight: 650;
+	letter-spacing: -0.04em;
+	margin-bottom: 4px;
+}
+.sap-report p {
+	color: var(--text-color-kumo-subtle);
+}
+.sap-metrics {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+	gap: 12px;
+	margin: 24px 0;
+}
+.sap-metrics button {
+	text-align: left;
+	border: 1px solid var(--color-kumo-line);
+	padding: 16px;
+	border-radius: 12px;
+	background: var(--color-kumo-base);
+	cursor: pointer;
+}
+.sap-metrics button[aria-pressed="true"] {
+	border-color: var(--text-color-kumo-link);
+	background: var(--color-kumo-tint);
+}
+.sap-metrics strong {
+	display: block;
+	font-size: 30px;
+	line-height: 1.3;
+	font-weight: 600;
+	letter-spacing: -0.045em;
+}
+.sap-fields {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 10px;
+	margin-bottom: 16px;
+}
+.sap-fields input {
+	flex: 1;
+	min-width: 180px;
+}
+.sap-table {
+	overflow: auto;
+	border-radius: 12px;
+	border: 1px solid var(--color-kumo-line);
+	background: var(--color-kumo-base);
+}
+.sap-table table {
+	border-collapse: collapse;
+	width: 100%;
+	text-align: left;
+	font-size: 13px;
+}
+.sap-table td,
+.sap-table th {
+	padding: 12px 14px;
+	white-space: nowrap;
+	border-bottom: 1px solid var(--color-kumo-line);
+}
+.sap-table a,
+.sap-pager button {
+	color: var(--text-color-kumo-link);
+}
+.sap-table td:first-child {
+	min-width: 215px;
+	max-width: 390px;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.sap-pager {
+	display: flex;
+	gap: 20px;
+	justify-content: flex-end;
+	padding: 14px;
+}
+.sap-pager button {
+	cursor: pointer;
+}
+.sap-pager button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.sap-frame :focus-visible {
+	outline: 2px solid var(--text-color-kumo-link);
+	outline-offset: 2px;
+}
+.sap-frame .seo-main-nav {
+	min-width: 0;
+	overflow-x: auto;
+}
+.sap-frame .seo-bar {
+	background: var(--color-kumo-base);
+}
+@media (max-width: 740px) {
+	.sap-strip {
+		padding: 10px;
+		gap: 6px;
+	}
+	.sap-strip small {
+		display: none;
+	}
+	.sap-strip strong {
+		margin-right: auto;
+	}
+	.sap-strip select {
+		max-width: 100%;
+	}
+}

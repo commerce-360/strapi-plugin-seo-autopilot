@@ -51,7 +51,7 @@ export function WriterWorkspace({ data, busy, run, jobId }: WriterWorkspaceProps
 					<div aria-live="polite">
 						{job.status === "queued" && job.step === "save" && (
 							<Note>{writerStatus(job) === "Saving draft"
-								? "Writing is complete. The background worker is saving the article to EmDash."
+								? "Writing is complete. The background worker is saving the article to Strapi."
 								: "Writing is complete. The draft will be saved when the background worker picks up this step."}</Note>
 						)}
 						{job.status === "failed" && job.step === "save" && <Note>The generated article is stored with this job. Retry resumes at the save step.</Note>}

@@ -157,8 +157,11 @@ async function sitemapPaths(ctx: PluginContext, s: Settings): Promise<Set<string
 	};
 	try {
 		const first = await read(`https://${s.targetDomain}/sitemap.xml`);
-		const nested = first.filter((url) => url.endsWith(".xml")).slice(0, 5);
+		const nested = first.filter((url) => url.endsWith(".xml"));
+		// A partial index cannot establish that a URL is absent.
+		if (nested.length > 5) return null;
 		const rest = (await Promise.all(nested.map(read))).flat();
+		if (rest.some(url => url.endsWith(".xml"))) return null;
 		const urls = [...first.filter((url) => !url.endsWith(".xml")), ...rest];
 		return urls.length ? new Set(urls.map(pagePath)) : null;
 	} catch (error) {
@@ -175,6 +178,7 @@ export async function runOnPage(ctx: PluginContext): Promise<string> {
 		queryAll(store(ctx).tracked),
 		queryAll(store(ctx).pages),
 	]);
+	if (!entries.length) throw new Error("No published entries found. Check the selected collections, locale and site filter.");
 	const keywords = new Map(tracked.map((row) => [row.id, row.data.keyword]));
 	const result = onPageChecks(
 		entries.map((item) => ({ item, keyword: keywords.get(`${item.collection}:${item.entry.id}`) ?? "" })),
@@ -192,7 +196,7 @@ export async function runOnPage(ctx: PluginContext): Promise<string> {
 		.sort((a, b) => b.impressions - a.impressions)
 		.map((p) => ({ path: p.path, query: p.topQuery }));
 	await ctx.kv.set(LINK_IDEAS_KEY, linkIdeas(result.texts, targets));
-	const notes = [truncated && "Stopped at the page limit.", !sitemap && "The sitemap could not be read, so it was not checked."];
+	const notes = [truncated && "Stopped at the page limit.", !sitemap && (ctx.http ? "The sitemap could not be read, so it was not checked." : "Enable network access to include the sitemap.")];
 	const summary: HealthSummary = {
 		updatedAt: now(),
 		score: result.score,

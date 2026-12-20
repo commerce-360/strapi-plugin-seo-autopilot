@@ -46,7 +46,7 @@ export async function requestJson<T>(
 	init: RequestInit,
 	{ timeoutMs = 20_000, retries = 0 }: RequestOptions = {},
 ): Promise<T> {
-	if (!ctx.http) throw new ServiceError(service, "network:request capability is missing");
+	if (!ctx.http) throw new ServiceError(service, "network access is disabled for this site");
 	const until = await ctx.kv.get<number>(`cooldown:${service}`);
 	if (until && until > Date.now()) throw new RateLimitError(service, Math.ceil((until - Date.now()) / 1000));
 
