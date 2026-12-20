@@ -16,7 +16,7 @@ const manage = "plugin::seo-autopilot.manage";
 type Host = { strapi: Core.Strapi };
 const configFor = (s: Core.Strapi): Config => s.config.get("plugin::seo-autopilot") as Config;
 let schedules: ReturnType<typeof scheduler> | undefined;
-const routes = ["sites", "view", "action", "inventory", "checklist", "schedule"].map((name) => ({
+const routes = ["editor", "sites", "view", "action", "inventory", "checklist", "schedule"].map((name) => ({
 	method: "POST",
 	path: "/" + name,
 	handler: "autopilot." + name,
@@ -33,12 +33,45 @@ function controllers({ strapi }: Host) {
 			async (http: any) => {
 				http.set("Cache-Control", "private, no-store");
 				const { site: id, input = {} } = http.request.body ?? {};
+				if (path === "/editor") {
+					const { uid, documentId, locale } = input ?? {};
+					if (
+						typeof uid !== "string" ||
+						typeof documentId !== "string" ||
+						!documentId ||
+						(locale != null && (typeof locale !== "string" || !/^[a-zA-Z0-9-]+$/.test(locale)))
+					)
+						return http.badRequest("Invalid document");
+					http.body = { data: null };
+					for (const [key, site] of Object.entries(config.sites)) {
+						for (const [alias, m] of Object.entries(site.collections)) {
+							if (uid !== m.uid || (m.locale === "*" ? !locale : m.locale && m.locale !== locale)) continue;
+							const row = await (strapi.documents(m.uid as any) as any).findFirst({
+								fields: ["documentId"],
+								filters: { $and: [m.projection?.filters ?? m.scope ?? {}, { documentId }] },
+								...(locale ? { locale } : {}),
+							});
+							if (row) {
+								http.body = {
+									data: {
+										site: key,
+										collection: alias,
+										entryId: m.locale === "*" ? documentId + "@" + locale : documentId,
+									},
+								};
+								return;
+							}
+						}
+					}
+					return;
+				}
 				if (path === "/sites") {
 					http.body = {
 						data: Object.entries(config.sites).map(([id, site]) => ({
 							id,
 							origin: site.origin,
 							network: !!site.network,
+							auditOnly: !!site.auditOnly,
 							cron: !!site.cron,
 							collections: Object.entries(site.collections).map(([alias, m]) => ({
 								alias,
@@ -54,6 +87,13 @@ function controllers({ strapi }: Host) {
 				if (typeof id !== "string" || !Object.hasOwn(config.sites, id))
 					return http.badRequest("Choose a configured site");
 				const site = siteFor(config, id);
+				if (
+					site.auditOnly &&
+					(path === "/schedule" ||
+						(path === "/view" && !["nav", "health"].includes(input?.name)) ||
+						(path === "/action" && input?.action_id !== "onpage_run"))
+				)
+					return http.forbidden("Only local audits are enabled");
 				const ctx = context(strapi, config, id, schedules?.forSite(id));
 				try {
 					let data;
@@ -65,7 +105,7 @@ function controllers({ strapi }: Host) {
 							data = await action(ctx, input);
 							break;
 						case "/inventory":
-							data = await inventory(site);
+							data = await inventory(site, strapi);
 							break;
 						case "/schedule":
 							data = await schedulePublication(ctx, site, input);
@@ -102,6 +142,7 @@ export default {
 			if (!["publish", "update", "create", "unpublish", "delete"].includes(params.action)) return result;
 			const config = configFor(strapi);
 			for (const [siteId, site] of Object.entries(config.sites)) {
+				if (site.auditOnly) continue;
 				for (const [alias, mapping] of Object.entries(site.collections)) {
 					if (params.uid !== mapping.uid) continue;
 					const docId = (result as any)?.documentId ?? (params.params as any)?.documentId;

@@ -1,3 +1,4 @@
+import { currentSite } from "../../strapi/admin/client";
 import { cost, CostLabel } from "./billing";
 import { Badge, Banner, Button, Loader, Table, Tooltip } from "@cloudflare/kumo";
 import { ArrowsClockwiseIcon } from "@phosphor-icons/react";
@@ -44,9 +45,9 @@ export function Page<T>({ subtitle, links, afterSection, actions, range, data, e
 }) {
 	const content = (
 		<div className="flex w-full flex-col gap-6">
-			<PageTools links={links} afterSection={afterSection} actions={actions} range={range} subtitle={subtitle} />
+			{currentSite().auditOnly ? afterSection : <PageTools links={links} afterSection={afterSection} actions={actions} range={range} subtitle={subtitle} />}
 			{error && <Banner variant="error">{error}</Banner>}
-			{data ? <KeywordStatusProvider>{children(data)}</KeywordStatusProvider> : !error && <PageSkeleton />}
+			{data ? (currentSite().auditOnly ? children(data) : <KeywordStatusProvider>{children(data)}</KeywordStatusProvider>) : !error && <PageSkeleton />}
 		</div>
 	);
 	return (

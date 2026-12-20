@@ -46,7 +46,7 @@ export function documents(strapi: Core.Strapi, site: Site) {
 			attributes[key] &&
 			!attributes[key].private &&
 			["string", "uid", "text", "richtext", "blocks", "boolean"].includes(attributes[key].type);
-		const selected = Object.values(fields).concat("noIndex").filter(readable);
+		const selected = Object.values(fields).concat("noIndex", "canonicalUrl").filter(readable);
 		if (!readable(fields.title) || (m.path.includes("{slug}") && !readable(fields.slug))) {
 			throw new Error("Map a readable title and URL field for " + alias);
 		}
@@ -65,8 +65,9 @@ export function documents(strapi: Core.Strapi, site: Site) {
 		const locale = m.locale ? { locale: m.locale } : {};
 		const options = {
 			...locale,
-			fields: [...new Set([...selected, "updatedAt", "publishedAt"])],
-			filters: m.scope ?? {},
+			fields: [...new Set([...selected, ...(m.locale === "*" ? ["locale"] : []), "updatedAt", "publishedAt"])],
+			filters: m.projection?.filters ?? m.scope ?? {},
+			...(m.projection ? { populate: m.projection.populate } : {}),
 		};
 		return { m, fields, attributes, readable, api, drafts, locale, options };
 	}
@@ -79,7 +80,7 @@ export function documents(strapi: Core.Strapi, site: Site) {
 			urlPattern: m.path,
 			hasSeo: false,
 			fields: Object.entries(fields)
-				.filter(([, f]) => readable(f))
+				.filter(([name, f]) => readable(f) || (name === "body" && m.projection))
 				.map(([slug]) => ({
 					slug,
 					type: slug === "body" ? "text" : "string",
@@ -88,18 +89,24 @@ export function documents(strapi: Core.Strapi, site: Site) {
 		};
 	}
 	function project(alias: string, raw: Record<string, any>) {
-		const { fields, readable } = mapping(alias);
+		const { m, fields, readable } = mapping(alias);
 		const data: Record<string, unknown> = {};
 		for (const [name, f] of Object.entries(fields)) {
 			if (readable(f)) data[name] = name === "body" ? toText(raw[f]) : raw[f];
 		}
+		if (m.projection) data.body = m.projection.body(raw);
 		const slug = String(data.slug ?? raw.documentId).replace(/^\/+/, "");
 		return {
-			id: raw.documentId,
+			id: m.locale === "*" ? raw.documentId + "@" + raw.locale : raw.documentId,
 			slug,
 			data,
 			status: raw.publishedAt ? "published" : "draft",
-			seo: { title: data.title, description: data.description, noIndex: raw.noIndex === true },
+			seo: {
+				title: data.title,
+				description: data.description,
+				canonical: readable("canonicalUrl") ? (raw.canonicalUrl ?? null) : null,
+				noIndex: raw.noIndex === true,
+			},
 			publishedAt: raw.publishedAt,
 			updatedAt: raw.updatedAt,
 			locale: raw.locale,
@@ -107,9 +114,12 @@ export function documents(strapi: Core.Strapi, site: Site) {
 	}
 	async function find(alias: string, id: string, published = false) {
 		const { api, options, drafts } = mapping(alias);
+		const [documentId, lang] = options.locale === "*" ? id.split("@") : [id];
+		if (options.locale === "*" && (!lang || !/^[a-zA-Z0-9-]+$/.test(lang))) return null;
 		const raw = await api.findFirst({
 			...options,
-			filters: { $and: [options.filters, { documentId: id }] },
+			...(lang ? { locale: lang } : {}),
+			filters: { $and: [options.filters, { documentId }] },
 			status: drafts && !published ? "draft" : "published",
 		});
 		return raw ? project(alias, raw) : null;
@@ -126,7 +136,7 @@ export function documents(strapi: Core.Strapi, site: Site) {
 		const rows = await api.findMany({
 			...options,
 			status: "published",
-			sort: "documentId:asc",
+			sort: options.locale === "*" ? ["documentId:asc", "locale:asc"] : "documentId:asc",
 			start,
 			limit: limit + 1,
 		});
@@ -145,7 +155,7 @@ export function documents(strapi: Core.Strapi, site: Site) {
 	}
 	function writable(alias: string, publishing = false) {
 		const obj = mapping(alias);
-		if (!obj.drafts || !obj.m.drafts || (publishing && !obj.m.publish))
+		if (site.auditOnly || obj.m.projection || !obj.drafts || !obj.m.drafts || (publishing && !obj.m.publish))
 			throw new Error("This collection requires manual review in Strapi");
 		if (!obj.readable(obj.fields.body) || !["text", "richtext"].includes(obj.attributes[obj.fields.body].type)) {
 			throw new Error("Writable mappings require a text or richtext body");

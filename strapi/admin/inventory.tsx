@@ -22,7 +22,7 @@ export function Inventory({ site }: { site: Site }) {
 					{error
 						? "Could not load the report. Check its date, file permissions and site origin."
 						: data === null
-							? "Connect an inspection report with inventoryFile in the server configuration. No Google credentials are needed to read a report."
+							? "No Google inspection data is available yet for this site."
 							: "Reading the latest inspection…"}
 				</p>
 			</section>
@@ -41,6 +41,7 @@ export function Inventory({ site }: { site: Site }) {
 				{site.origin} · Inspected {data.observedAt.slice(0, 10)}{" "}
 				{data.baseline ? "compared with " + data.baseline.slice(0, 10) : "· No baseline"}
 			</p>
+			{data.note && <p>{data.note}</p>}
 			<div className="sap-metrics">
 				{["", "Indexed", "Crawled, excluded", "Discovered", "Unknown", "Unavailable"].map((k) => (
 					<button

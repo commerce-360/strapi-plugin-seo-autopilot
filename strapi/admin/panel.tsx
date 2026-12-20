@@ -1,40 +1,34 @@
 import { useState } from "react";
-import { useRBAC } from "@strapi/strapi/admin";
-import type { PostChecklistSection } from "../../src/ui/post-checklist-types";
-import { permissions, request, type Site } from "./client";
 
-export default function Panel({ uid, id }: { uid: string; id: string }) {
-	const { allowedActions } = useRBAC(permissions);
+import type { PostChecklistSection } from "../../src/ui/post-checklist-types";
+import { request } from "./client";
+
+export default function Panel({
+	site,
+	collection,
+	entryId,
+}: {
+	site: string;
+	collection: string;
+	entryId: string;
+}) {
 	const [text, setText] = useState("");
 	const [checks, setChecks] = useState<PostChecklistSection[]>([]);
 	const [proposal, setProposal] = useState("");
-	if (!allowedActions.canManage) return null;
+
 	async function check() {
 		setChecks([]);
 		setProposal("");
 		setText("Checking saved content…");
 		try {
-			const sites = await request<Site[]>("sites");
-			for (const site of sites) {
-				for (const c of site.collections.filter((c) => c.uid === uid)) {
-					try {
-						const data = await request<{
-							checks: PostChecklistSection[];
-							proposal?: { metaDescription: string; missing: { heading: string }[] };
-						}>("checklist", { collection: c.alias, entryId: id }, site.id);
-						setChecks(data.checks);
-						if (data.proposal)
-							setProposal(
-								[data.proposal.metaDescription, ...data.proposal.missing.map((m) => m.heading)].join("\n"),
-							);
-						setText("Saved content · " + site.id);
-						return;
-					} catch {
-						/* A shared type can belong to a different configured site. */
-					}
-				}
-			}
-			setText("No matching site or readable saved entry.");
+			const data = await request<{
+				checks: PostChecklistSection[];
+				proposal?: { metaDescription: string; missing: { heading: string }[] };
+			}>("checklist", { collection, entryId }, site);
+			setChecks(data.checks);
+			if (data.proposal)
+				setProposal([data.proposal.metaDescription, ...data.proposal.missing.map((m) => m.heading)].join("\n"));
+			setText("Saved content · " + site);
 		} catch {
 			setText("Could not load the SEO checklist.");
 		}

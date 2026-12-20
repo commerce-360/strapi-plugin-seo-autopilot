@@ -33,7 +33,11 @@ export default function Workspace() {
 	bind(site, navigate);
 	const page = location.pathname.split("/").filter(Boolean).at(-1) || "";
 	const key = ("/" + page) as keyof typeof pages;
-	const Screen = Object.hasOwn(pages, key) ? pages[key] : pages[site.network ? "/dashboard" : "/audit"];
+	const Screen = site.auditOnly
+		? pages["/audit"]
+		: Object.hasOwn(pages, key)
+			? pages[key]
+			: pages[site.network ? "/dashboard" : "/audit"];
 	return (
 		<div className="sap-root" key={site.id}>
 			<style>{css}</style>
@@ -65,7 +69,7 @@ export default function Workspace() {
 						href={pageHref(site.network ? "dashboard" : "audit")}
 						aria-current={page !== "inventory" ? "page" : undefined}
 					>
-						Workspace
+						{site.auditOnly ? "Page audit" : "Workspace"}
 					</a>
 					<a href={pageHref("inventory")} aria-current={page === "inventory" ? "page" : undefined}>
 						Index recovery

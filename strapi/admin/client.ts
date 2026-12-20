@@ -4,6 +4,7 @@ export type Site = {
 	id: string;
 	origin: string;
 	network: boolean;
+	auditOnly: boolean;
 	cron: boolean;
 	collections: { alias: string; uid: string; locale?: string; drafts: boolean; publish: boolean }[];
 };
@@ -34,13 +35,14 @@ export const goTo = (page: string) => visitHref(pageHref(page));
 export function contentHref(alias: string, id: string) {
 	const mapping = current.collections.find((c) => c.alias === alias);
 	if (!mapping) return pageHref("pages");
-	const query = mapping.locale ? "?plugins[i18n][locale]=" + encodeURIComponent(mapping.locale) : "";
+	const [documentId, locale] = mapping.locale === "*" ? id.split("@") : [id, mapping.locale];
+	const query = locale ? "?plugins[i18n][locale]=" + encodeURIComponent(locale) : "";
 	return (
 		base() +
 		"/content-manager/collection-types/" +
 		encodeURIComponent(mapping.uid) +
 		"/" +
-		encodeURIComponent(id) +
+		encodeURIComponent(documentId) +
 		query
 	);
 }

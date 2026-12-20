@@ -20,7 +20,7 @@ npm pack
 Run the following in your Strapi application, adjusting the path to the archive. Keep the archive available to your CI build if you use a file dependency.
 
 ```sh
-npm install ../strapi-plugin-seo-autopilot/strapi-plugin-seo-autopilot-0.1.0.tgz
+npm install ../strapi-plugin-seo-autopilot/strapi-plugin-seo-autopilot-0.1.1.tgz
 ```
 
 Merge the plugin entry into your existing `config/plugins.ts`. Replace the UID and field names with those from your collection type.
@@ -63,10 +63,18 @@ export default ({ env }) => ({
 ## Mapping sites
 
 - Give each site a stable ID. Settings, jobs, reports and monthly usage are stored by site ID in `seo_autopilot_records`. Changing an ID starts a separate history.
-- For shared collections add a scalar equality filter such as `scope: { site: 'primary' }` to each mapping. Without a scope the whole collection is in scope. Use `locale: 'en'` for a specific locale. Use separate aliases for different locales.
+- For shared collections add a scalar equality filter such as `scope: { site: 'primary' }` to each mapping. Without a scope the whole collection is in scope. Use `locale: 'en'` for a specific locale. For a localized collection in audit-only mode, set `locale: '*'` to include translations with distinct checklist entries and editor links.
 - Paths start with a slash and support `{slug}` and `{id}`. Map public, top-level fields only. Text and Markdown bodies are supported. Strapi Blocks are converted to text for inspection only. Dynamic zones and relations need their own projection.
 - The interactive article audit checks up to 200 published entries across five mapped collections per run. A partial result is marked. Only the first 20 new posts per audit enter rank tracking, with further registrations on later runs and publish events.
 - To allow writing, enable Draft & Publish in Strapi and set `drafts: true` on a collection with a text or richtext body. Additional required fields must have defaults or be supplied by the mapping. Set `publish: true` separately to allow releases. Scheduled updates require cron and an existing published entry. A changed draft cancels a pending scheduled update.
+
+## Read-only host integrations
+
+Set `auditOnly: true` to allow local audits and report views while disabling scheduling, provider calls, automatic publish tracking and all other action endpoints. The audit stores its results in the plugin table. Leave network, cron, drafts and publishing disabled.
+
+For dynamic zones or a site relation, a collection can supply a server-side `projection` with Document Service `filters`, `populate` and a synchronous `body(entry)` function returning the public copy as text or Markdown. This replaces `scope`. Use narrow filters and return only intended visible content. The plugin never writes a projected entry.
+
+A site can also define `async loadInspections(strapi)` to read existing evidence from its CMS. Return `{ current, previous?, note? }` with snapshots in the format below, or `null` if none are available. The admin receives only the normalized comparison and optional display note. An explicit `inventoryFile` takes precedence.
 
 ## Index recovery
 
