@@ -1,3 +1,4 @@
+import { currentSite } from "../../../strapi/admin/client";
 import { Badge, Button, Popover } from "@cloudflare/kumo";
 import { useDndContext, useDndMonitor, useDraggable, useDroppable } from "@dnd-kit/core";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react";
@@ -63,7 +64,7 @@ export function CalendarItem({ item, details, selected, onSelect, queueIndex, me
 		<div ref={setNodeRef} className={`seo-calendar-drag-source min-w-0${details ? " rounded-md bg-kumo-tint" : ""}`} data-dragging={isDragging || undefined}
 			onMouseDownCapture={(event) => { if (event.currentTarget.contains(event.target as Node)) listeners?.onMouseDown?.(event); }}
 			onTouchStartCapture={(event) => { if (event.currentTarget.contains(event.target as Node)) listeners?.onTouchStart?.(event); }}
-			onKeyDownCapture={listeners?.onKeyDown}>
+			onKeyDownCapture={event=>listeners?.onKeyDown?.(event)}>
 			{details ? (
 				<Popover.Root open={open && !active} onOpenChange={(next) => setOpen(next && !active)}>
 					<Popover.Trigger openOnHover={!active} delay={250} closeDelay={180} render={chip} />
@@ -84,6 +85,7 @@ export function PublishedCalendarItem({ post, scheduled, onRemove }: PublishedCa
 	const status = scheduled ? "Scheduled update" : "Published";
 	const { active } = useDndContext();
 	const { attributes, isDragging, listeners, setActivatorNodeRef, setNodeRef } = useDraggable({
+		disabled: !currentSite().cron || !currentSite().collections.some(c => c.alias === post.collection && c.publish),
 		id: `content:${post.collection}:${post.id}:${scheduled ? "schedule" : "history"}`,
 		data: { itemId: post.id, title: post.title, origin: "published", post } satisfies CalendarDragSource,
 	});

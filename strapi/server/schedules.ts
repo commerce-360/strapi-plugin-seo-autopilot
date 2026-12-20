@@ -1,0 +1,61 @@
+import type { Core } from "@strapi/strapi";
+import type { Config } from "./config";
+import { duePublications } from "./publication";
+import { CRON, ensureSchedules } from "../../src/services/schedules";
+import { runTask } from "../../src/services/scheduler";
+import { context } from "./context";
+import { collection } from "./store";
+
+export function scheduler(strapi: Core.Strapi, config: Config) {
+	const rules = new Map<string, string>();
+	const prefix = (site: string) => "seo-autopilot:" + site + ":";
+	function cancel(name: string) {
+		if (rules.delete(name)) strapi.cron.remove(name);
+	}
+	function forSite(id: string) {
+		if (!config.sites[id].cron) return;
+		return {
+			list: async () =>
+				[...rules.entries()]
+					.filter(([name]) => name.startsWith(prefix(id)))
+					.map(([key, schedule]) => ({
+						schedule,
+						name: key.slice(prefix(id).length),
+						nextRunAt: strapi.cron.jobs
+							.find((j) => j.name === key)
+							?.job.nextInvocation()
+							?.toISOString(),
+					})),
+			cancel: async (name: string) => cancel(prefix(id) + name),
+			schedule: async (name: string, { schedule }: { schedule: string }) => {
+				if (!Object.hasOwn(CRON, name)) throw new Error("Unknown scheduled task");
+				const key = prefix(id) + name;
+				if (rules.get(key) === schedule) return;
+				cancel(key);
+				const task = async () => {
+					const leases = collection(strapi.db.connection, id, "leases");
+					const old = await leases.getVersioned(name);
+					const minute = Math.floor(Date.now() / 60000);
+					if (old?.value >= minute || !(await leases.compareAndSet(name, old?.revision ?? null, minute)).applied)
+						return;
+					const ctx = context(strapi, config, id, forSite(id));
+					if (name === "jobs") await duePublications(ctx);
+					await runTask(ctx, name);
+				};
+				strapi.cron.add({ [key]: { task, options: { rule: schedule, tz: "UTC" } } });
+				rules.set(key, schedule);
+			},
+		};
+	}
+	return {
+		forSite,
+		async start() {
+			for (const [id, site] of Object.entries(config.sites)) {
+				if (site.cron) await ensureSchedules(context(strapi, config, id, forSite(id)));
+			}
+		},
+		stop() {
+			for (const key of rules.keys()) cancel(key);
+		},
+	};
+}

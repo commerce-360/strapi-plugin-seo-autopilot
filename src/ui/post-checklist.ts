@@ -2,7 +2,7 @@ import type { PluginContext } from "emdash";
 import { BODY_FIELDS, entryPath, getEntry, SUMMARY_FIELDS } from "../lib/content";
 import { loadSettings } from "../lib/settings";
 import { store } from "../lib/store";
-import { EDITOR_COLLECTIONS } from "../manifest";
+
 import { readChecklistEvidence } from "./post-checklist-evidence";
 import type { ChecklistResearch } from "./post-checklist-evidence-types";
 import { checklistSections } from "./post-checklist-sections";
@@ -13,7 +13,7 @@ const asRecord = (value: unknown): Record<string, unknown> =>
 
 export async function postChecklist(ctx: PluginContext, input: unknown): Promise<PostChecklistSection[]> {
 	const { collection, entryId, fields } = asRecord(input);
-	if (typeof collection !== "string" || !EDITOR_COLLECTIONS.includes(collection) || typeof entryId !== "string" || !entryId) {
+	if (typeof collection !== "string" || typeof entryId !== "string" || !entryId) {
 		throw new Error("Open a saved post to see its checklist");
 	}
 	const key = `${collection}:${entryId}`;
@@ -33,7 +33,7 @@ export async function postChecklist(ctx: PluginContext, input: unknown): Promise
 	}
 	const bodyField = BODY_FIELDS.find((field) => data[field] !== undefined);
 	const body = (bodyField ? data[bodyField] : undefined) ?? "";
-	const seo = { ...saved.seo };
+	const seo = { title: null, description: null, image: null, canonical: null, noIndex: false, ...saved.seo };
 	for (const field of ["title", "description"] as const) {
 		const value = draft[`seo.${field}`];
 		if (typeof value === "string" || value === null) seo[field] = value;

@@ -1,3 +1,4 @@
+import { currentSite } from "../../../strapi/admin/client";
 import { ChartLineUpIcon, ChatsIcon, LightbulbIcon, MagnifyingGlassIcon, SparkleIcon, TrendUpIcon, TrophyIcon, WarningIcon } from "@phosphor-icons/react";
 import { useEffect } from "react";
 import { compact, day, number, percent } from "../../lib/format";
@@ -16,7 +17,7 @@ type Data = Views["home"];
 export function Overview() {
 	const { data, error, busy, run } = useView("home");
 	// First use starts in the setup guide.
-	const setUp = data?.setupFinished === false;
+	const setUp = currentSite().network && data?.setupFinished === false;
 	useEffect(() => {
 		if (setUp) goTo("setup");
 	}, [setUp]);

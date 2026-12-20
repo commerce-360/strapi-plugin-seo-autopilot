@@ -1,0 +1,337 @@
+import { test } from "node:test";
+import { inspectUrl, searchAnalytics } from "../src/services/google";
+import { loadSettings } from "../src/lib/settings";
+import assert from "node:assert/strict";
+import knex from "knex";
+import { randomBytes } from "node:crypto";
+import { collection, table } from "../strapi/server/store";
+import { context, settingsFor, httpFor } from "../strapi/server/context";
+import { type Config, validate } from "../strapi/server/config";
+import { compare } from "../strapi/server/inventory";
+import { documents, toText } from "../strapi/server/content";
+import { action, view } from "../src/api";
+import { createDraft } from "../src/lib/content";
+import { recordSpend, currentSpend } from "../src/services/budget";
+import { postChecklist } from "../src/ui/post-checklist";
+import { duePublications, schedulePublication } from "../strapi/server/publication";
+import plugin from "../strapi/server";
+
+function example(): Config {
+	const articles = { uid: "api::article.article", path: "/guides/{slug}", scope: { site: "alpha" } };
+	return {
+		encryptionKey: randomBytes(32).toString("hex"),
+		sites: {
+			alpha: { origin: "https://alpha.example", collections: { articles } },
+			bravo: {
+				origin: "https://bravo.example",
+				collections: { articles: { ...articles, scope: { site: "bravo" } } },
+			},
+		},
+	};
+}
+async function fixture(t: any) {
+	const db = knex({ client: "better-sqlite3", connection: { filename: ":memory:" }, useNullAsDefault: true });
+	t.after(() => db.destroy());
+	await db.schema.createTable(table, (b) => {
+		b.string("bucket");
+		b.string("identity").unique();
+		b.text("payload");
+		b.string("revision");
+	});
+	const config = example();
+	const make = (id: string, site: string) => ({
+		documentId: id,
+		title: "Test page",
+		slug: id,
+		site,
+		body: "[Second](/guides/b)",
+		updatedAt: "2026-09-15T15:00:00Z",
+		publishedAt: "2026-09-15T15:00:00Z",
+		privateNotes: "excluded",
+	});
+	const entries: any[] = [make("a", "alpha"), make("b", "alpha"), make("c", "bravo")];
+	let publishes = 0;
+	const strapi: any = {
+		db: { connection: db },
+		log: { warn() {} },
+		contentTypes: {
+			"api::article.article": {
+				kind: "collectionType",
+				options: { draftAndPublish: true },
+				attributes: {
+					site: { type: "string" },
+					title: { type: "string" },
+					slug: { type: "uid" },
+					body: { type: "richtext" },
+					description: { type: "text" },
+					privateNotes: { type: "text", private: true },
+				},
+			},
+		},
+		documents: () => ({
+			findMany: async ({ filters, fields, start, limit }: any) => {
+				assert.ok(!fields.includes("privateNotes"));
+				return entries.filter((row) => row.site === filters.site && row.publishedAt).slice(start, start + limit);
+			},
+			findFirst: async ({
+				filters: {
+					$and: [scope, where],
+				},
+				status,
+			}: any) =>
+				entries.find(
+					(r) =>
+						r.site === scope.site && r.documentId === where.documentId && (r.publishedAt || status === "draft"),
+				),
+			create: async ({ data, status }: any) => {
+				assert.equal(status, "draft");
+				assert.ok(data.slug);
+				const row = { ...data, documentId: "d", updatedAt: "2026-10-03T00:00:01Z", publishedAt: null };
+				entries.push(row);
+				return row;
+			},
+			publish: async () => {
+				publishes++;
+			},
+		}),
+	};
+	const ctx = context(strapi, config, "alpha");
+	return { db, config, entries, ctx, strapi, publishes: () => publishes };
+}
+test("Strapi plugin registers only protected admin routes and a private table", () => {
+	const routes = plugin.routes.admin.routes;
+	assert.deepEqual(Object.keys(plugin.routes), ["admin"]);
+	assert.ok(
+		routes.every(
+			(r) =>
+				r.method === "POST" &&
+				r.config.policies.includes("admin::isAuthenticatedAdmin") &&
+				r.config.policies.some(
+					(p) => typeof p !== "string" && p.config.actions.includes("plugin::seo-autopilot.manage"),
+				),
+		),
+	);
+	assert.ok(
+		plugin.contentTypes.record.schema.indexes.some((i) => i.type === "unique" && i.columns[0] === "identity"),
+	);
+	const c = example();
+	validate(c);
+	c.sites.alpha.origin = "http://alpha.example";
+	assert.throws(() => validate(c));
+});
+test("local audit, checklist, link graph, queue and per-site storage use real upstream services", async (t) => {
+	const { ctx, strapi, config } = await fixture(t);
+	const audit = await action(ctx, { action_id: "onpage_run" });
+	assert.equal(audit.type, "success", audit.message);
+	const health: any = await view(ctx, { name: "health" });
+	assert.equal(health.summaries.onpage.pages, 2);
+	assert.equal(health.summaries.onpage.counts.duplicate_title, 2);
+	assert.equal(health.summaries.onpage.counts.description_missing, 2);
+	assert.ok(health.links.most.some((r: any) => r.path === "/guides/b"));
+	const checks = await postChecklist(ctx, { collection: "articles", entryId: "a" });
+	assert.ok(checks.length > 0);
+	assert.equal(
+		(await action(ctx, { action_id: "list_add", values: { list: "Demo", keyword: "one two" } })).type,
+		"success",
+	);
+	assert.equal((await action(ctx, { action_id: "queue_pause", value: "on" })).type, "success");
+	assert.equal(((await view(ctx, { name: "queue" })) as any).queue.paused, true);
+	const other = context(strapi, config, "bravo");
+	assert.equal(((await view(other, { name: "queue" })) as any).queue.paused, false);
+	assert.equal(((await view(other, { name: "health" })) as any).summaries.onpage, null);
+	assert.equal((await action(other, { action_id: "onpage_run" })).message, "Checked 1 page(s)");
+	const reloaded = context(strapi, config, "alpha");
+	assert.equal(((await view(reloaded, { name: "health" })) as any).summaries.onpage.pages, 2);
+});
+test("keyset isolation, stable pages, conditional writes and spend increments", async (t) => {
+	const { db, ctx } = await fixture(t);
+	const rows = collection(db, "alpha", "jobs");
+	await rows.putMany(Array.from({ length: 115 }, (_, i) => ({ id: String(i), data: { count: i } })));
+	const first = await rows.query({ where: { count: { lt: 107 } }, orderBy: { count: "desc" }, limit: 100 });
+	assert.equal(first.items[0].data.count, 106);
+	assert.equal(
+		(await rows.query({ where: { count: { lt: 107 } }, orderBy: { count: "desc" }, cursor: first.cursor })).items
+			.length,
+		7,
+	);
+	const revision = (await rows.getVersioned("10"))!.revision;
+	const attempts = await Promise.all([
+		rows.compareAndSet("10", revision, {}),
+		rows.compareAndSet("10", revision, {}),
+	]);
+	assert.equal(attempts.filter((a) => a.applied).length, 1);
+	await Promise.all([recordSpend(ctx, { usd: 0.02, tokens: 5 }), recordSpend(ctx, { tokens: 7 })]);
+	assert.equal((await currentSpend(ctx)).tokens, 12);
+	assert.equal((await currentSpend(ctx)).microUsd, 20000);
+});
+test("credentials are sealed per setting, omitted from views and optional for local work", async (t) => {
+	const { db, config, ctx } = await fixture(t);
+	const adapter = settingsFor(db, "alpha", config);
+	const secret = randomBytes(16).toString("hex");
+	await adapter.set("llmApiKey", secret);
+	assert.equal(await adapter.get("llmApiKey"), secret);
+	assert.equal(JSON.stringify(await db(table)).includes(secret), false);
+	const settings: any = await view(ctx, { name: "settings" });
+	assert.equal(settings.saved.llmApiKey, true);
+	assert.ok(!JSON.stringify(settings).includes(secret));
+	assert.equal(await settingsFor(db, "bravo", config).get("llmApiKey"), undefined);
+	await assert.rejects(settingsFor(db, "bravo", { sites: config.sites }).set("tregToken", secret), /encryption/);
+	await assert.rejects(adapter.set("trackedCollections", "unmapped"), /configured collections/);
+	assert.equal(ctx.http, undefined);
+	await assert.rejects(
+		httpFor({ ...config.sites.alpha, network: true }).fetch("https://unconfigured.example/"),
+		/approved/,
+	);
+});
+test("read-only and cross-site document access, draft creation and publishing gates", async (t) => {
+	const { strapi, ctx, config, entries, publishes } = await fixture(t);
+	const { content } = documents(strapi, config.sites.alpha);
+	assert.equal(await content.get("articles", "c"), null);
+	assert.equal((await content.get("articles", "a"))?.data.privateNotes, undefined);
+	await assert.rejects(content.get("unknown", "a"));
+	await assert.rejects(content.create("articles", { title: "Example" }));
+	config.sites.alpha.collections.articles.drafts = true;
+	await createDraft(
+		ctx,
+		"articles",
+		{ title: "Draft example", slug: "draft-example", metaDescription: "A sample" } as any,
+		[{ type: "paragraph", text: "Draft" }],
+	);
+	assert.equal(entries.at(-1).site, "alpha");
+	assert.equal(entries.at(-1).slug, "draft-example");
+	await assert.rejects(content.publish("articles", "d", { _rev: entries.at(-1).updatedAt }));
+	config.sites.alpha.collections.articles.publish = true;
+	await assert.rejects(content.publish("articles", "d", { _rev: "stale" }));
+	await content.publish("articles", "d", { _rev: entries.at(-1).updatedAt });
+	assert.equal(publishes(), 1);
+});
+test("stale and cancelled scheduled publications never release a changed draft", async (t) => {
+	const { config, ctx, entries, publishes } = await fixture(t);
+	const site = config.sites.alpha;
+	const payload = { collection: "articles", id: "a", time: Date.now() + 60000, expected: null };
+	await assert.rejects(schedulePublication(ctx, site, payload));
+	site.cron = true;
+	site.collections.articles.drafts = true;
+	site.collections.articles.publish = true;
+	await schedulePublication(ctx, site, payload);
+	await assert.rejects(schedulePublication(ctx, site, payload));
+	const scheduled: any = await ctx.kv.get("strapi:scheduled");
+	scheduled["articles:a"].at = "2026-01-01T00:00:00Z";
+	await ctx.kv.set("strapi:scheduled", scheduled);
+	entries[0].updatedAt = "2027-01-02T00:00:00Z";
+	await duePublications(ctx);
+	assert.equal(publishes(), 0);
+	await schedulePublication(ctx, site, payload);
+	await schedulePublication(ctx, site, { ...payload, time: null, expected: new Date(payload.time).toISOString() });
+	assert.deepEqual(await ctx.kv.get("strapi:scheduled"), {});
+});
+test("recovery review handles large dynamic inventories, missing evidence and site boundaries", () => {
+	const site = example().sites.alpha;
+	const rows = Array.from({ length: 1688 }, (_, i) => ({
+		url: site.origin + "/directory/" + i,
+		verdict: "indexed",
+	}));
+	const prior = { observedAt: "2026-11-04", rows };
+	const current = {
+		observedAt: "2026-11-11",
+		rows: rows.map((r, i) =>
+			i === 0 ? { ...r, verdict: "not-indexed" } : i === 1 ? { ...r, state: "unavailable" } : r,
+		),
+	};
+	const report = compare(site, current, prior);
+	assert.equal(report.rows.length, 1688);
+	assert.equal(report.rows.filter((r) => r.issue === "Lost indexing").length, 1);
+	assert.equal(report.rows.find((r) => r.path === "/directory/1")?.issue, "Missing data");
+	assert.throws(() => compare(site, prior, current));
+	assert.throws(() => compare(site, { ...current, rows: [rows[0], rows[0]] }));
+	assert.throws(() => compare(site, { ...current, rows: [{ url: "https://bravo.example/" }] }));
+});
+test("Strapi Blocks links and headings survive read-only audit projection", () => {
+	assert.equal(
+		toText([
+			{ type: "heading", level: 2, children: [{ text: "Guide" }] },
+			{ type: "paragraph", children: [{ type: "link", url: "/more", children: [{ text: "More" }] }] },
+		]),
+		"## Guide\n\n[More](/more)",
+	);
+});
+test("invalid host flags, invalid scopes and missing entries fail closed", async (t) => {
+	const { config, entries, ctx } = await fixture(t);
+	const site = config.sites.alpha;
+	assert.throws(() => validate({ sites: { alpha: { ...site, network: "false" as any } } }));
+	assert.throws(() =>
+		validate({
+			sites: {
+				alpha: { ...site, collections: { articles: { ...site.collections.articles, scope: { $or: "test" } } } },
+			},
+		}),
+	);
+	assert.throws(() =>
+		validate({
+			sites: { alpha: { ...site, collections: { articles: { ...site.collections.articles, publish: true } } } },
+		}),
+	);
+	assert.throws(() => validate({ sites: { alpha: { ...site, useStrapiEmail: true } } }));
+	entries.splice(0);
+	const result = await action(ctx, { action_id: "onpage_run" });
+	assert.equal(result.type, "error");
+	assert.match(result.message, /No published entries/);
+	assert.equal(((await view(ctx, { name: "health" })) as any).summaries.onpage, null);
+});
+test("only an enabled site can use the host mailer, with the configured recipient", async (t) => {
+	const { config, strapi, ctx } = await fixture(t);
+	const sent: any[] = [];
+	strapi.plugin = (id: string) => {
+		assert.equal(id, "email");
+		return { service: () => ({ send: (message: unknown) => sent.push(message) }) };
+	};
+	assert.equal(ctx.email, undefined);
+	const address = "reports@alpha.example";
+	Object.assign(config.sites.alpha, { network: true, useStrapiEmail: true, settings: { digestTo: address } });
+	validate(config);
+	const c = context(strapi, config, "alpha");
+	await c.email!.send({ to: "different@alpha.example", subject: "Daily", text: "Report" });
+	assert.deepEqual(sent, [{ to: address, subject: "Daily", text: "Report" }]);
+	assert.equal(context(strapi, config, "bravo").email, undefined);
+});
+test("Google adapters use the selected property and keep provider errors out of the admin", async (t) => {
+	const { config, strapi } = await fixture(t);
+	const site = config.sites.alpha;
+	site.network = true;
+	site.settings = { gscSiteUrl: site.origin + "/" };
+	const ctx = context(strapi, config, "alpha");
+	const s = await loadSettings(ctx);
+	const page = site.origin + "/guides/a";
+	let calls = 0;
+	t.mock.method(globalThis, "fetch", async (url: URL, init: RequestInit) => {
+		assert.equal(init.method, "POST");
+		assert.equal(init.redirect, "error");
+		const payload = JSON.parse(String(init.body));
+		if (++calls === 1) {
+			assert.equal(url.origin, "https://www.googleapis.com");
+			assert.ok(url.pathname.includes(encodeURIComponent(site.origin + "/")));
+			assert.deepEqual(payload.dimensions, ["page"]);
+			return Response.json({ rows: [{ keys: [page], clicks: 13 }] });
+		}
+		assert.equal(url.origin, "https://searchconsole.googleapis.com");
+		assert.equal(payload.siteUrl, site.origin + "/");
+		assert.equal(payload.inspectionUrl, page);
+		if (calls === 2)
+			return Response.json({ inspectionResult: { indexStatusResult: { verdict: "PASS", googleCanonical: page } } });
+		return new Response("sensitive upstream content", { status: 403 });
+	});
+	const rows = await searchAnalytics(ctx, s, "mock", {
+		startDate: "2026-01-02",
+		endDate: "2026-01-04",
+		dimensions: ["page"],
+	});
+	assert.equal(rows[0].clicks, 13);
+	const result = await inspectUrl(ctx, s, "mock", page);
+	assert.ok(result.indexed);
+	assert.equal(result.googleCanonical, page);
+	await assert.rejects(
+		inspectUrl(ctx, s, "mock", page),
+		(e: Error) => e.message.includes("403") && !e.message.includes("sensitive"),
+	);
+	assert.equal(calls, 3);
+});

@@ -12,14 +12,14 @@ import { Opportunities } from "./pages/opportunities";
 import { Overview } from "./pages/overview";
 import { Pages } from "./pages/pages";
 import { Performance } from "./pages/performance";
-import { contentEditorPanels } from "./post-checklist";
+
 import { Settings } from "./pages/settings";
 import { Setup } from "./pages/setup";
 import { SummaryRedirect } from "./pages/summary";
 import { Visibility } from "./pages/visibility";
 import { Writer, WriterJob } from "./pages/writer";
 
-export { contentEditorPanels };
+
 
 export const pages = {
 	"/dashboard": Overview,

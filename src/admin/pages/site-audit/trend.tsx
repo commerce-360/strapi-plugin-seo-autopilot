@@ -67,7 +67,7 @@ export function IssuesTrend({ runs, open }: { runs: AuditRun[]; open: (audit: Au
 						}}
 						onEvents={{
 							click: ({ dataIndex, componentType }) => {
-								const audit = visible[dataIndex];
+								const audit = dataIndex === undefined ? undefined : visible[dataIndex];
 								if (componentType === "series" && audit) open(audit);
 							},
 							legendselectchanged: ({ selected }) => setSelected(selected),

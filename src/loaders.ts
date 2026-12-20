@@ -357,6 +357,7 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 		return { ...data, keywordMetrics: await readQueueKeywordMetrics(ctx, data.queue.items).catch(() => ({})) };
 	},
 	calendarHistory: async (ctx) => {
+		const dates = await ctx.kv.get<Record<string,{at:string}>>("strapi:scheduled");
 		const settings = await loadSettings(ctx);
 		const { entries, truncated } = await listPublished(ctx, [...new Set([settings.draftCollection, ...settings.trackedCollections])].filter(Boolean));
 		return {
@@ -372,7 +373,7 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 					title: entryTitle(item) || entry.slug || entry.id,
 					description: (entry.seo?.description?.trim() || summary?.trim() || "").slice(0, 500),
 					publishedAt: entry.publishedAt,
-					scheduledAt: entry.scheduledAt,
+					scheduledAt: dates?.[collection+":"+entry.id]?.at ?? null,
 					locale: entry.locale,
 				}];
 			}),

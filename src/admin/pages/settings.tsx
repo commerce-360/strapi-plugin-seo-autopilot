@@ -2,7 +2,6 @@ import { Badge, Banner, Button, Input, Loader, Select } from "@cloudflare/kumo";
 import { CaretRightIcon, ChartLineUpIcon, EnvelopeSimpleIcon, GoogleLogoIcon, WarningIcon, WrenchIcon, type Icon } from "@phosphor-icons/react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { Views } from "../../views";
-import { canReuseTextKey, IMAGE_PROVIDERS, imageEndpoint, imageProvider } from "../../lib/image-providers";
 import { useView, type Run } from "../api";
 import { JSON_MODES, PROVIDERS, type Provider } from "../../lib/providers";
 import type { Check } from "../../services/setup-check";
@@ -197,7 +196,7 @@ function AiCard({ data: { values, saved }, onOpen }: { data: Data; onOpen: () =>
 	);
 }
 
-const SECTIONS = ["Site", "Treg", "AI Provider", "Image generation", "Google", "Budget", "Digest"] as const;
+const SECTIONS = ["Site", "Treg", "AI Provider", "Google", "Budget", "Digest"] as const;
 type SectionTitle = (typeof SECTIONS)[number];
 const TABS = ["Website", "Integrations", "Tracking", "AI Settings"] as const;
 type PageTitle = (typeof TABS)[number];
@@ -210,7 +209,6 @@ const TAB_OF: Record<SectionTitle, PageTitle> = {
 	Digest: "Integrations",
 	Budget: "Tracking",
 	"AI Provider": "AI Settings",
-	"Image generation": "AI Settings",
 };
 
 const CARD: Record<SectionTitle, [string, string]> = {
@@ -220,7 +218,6 @@ const CARD: Record<SectionTitle, [string, string]> = {
 	Digest: ["Weekly digest", "Optional email through your Mailflare"],
 	Budget: ["Tracking and limits", "Keyword limits and monthly spend caps"],
 	"AI Provider": ["AI provider", "The model that writes briefs and analyses"],
-	"Image generation": ["Image generation", "Generate images from placeholders in the draft editor"],
 };
 
 const INTEGRATION_ICONS: Partial<Record<SectionTitle, Icon>> = {
@@ -293,13 +290,10 @@ function Panel({ title, note, children }: { title: string; note: string; childre
 
 /** Whether each section has what it needs. */
 export function readiness({ values, saved }: Data): Record<SectionTitle, boolean> {
-	const endpoint = imageEndpoint(values.imageProvider, values.imageBaseUrl, values);
 	return {
 		Site: Boolean(values.targetDomain),
 		Treg: saved.tregToken,
 		"AI Provider": saved.llmApiKey && Boolean(values.llmBaseUrl && values.llmModel),
-		"Image generation": values.imageProvider === "off" || Boolean(endpoint && values.imageModel &&
-			(saved.imageApiKey || (saved.llmApiKey && canReuseTextKey(values.imageProvider, endpoint, values)))),
 		Google: saved.gscServiceAccount && Boolean(values.gscSiteUrl),
 		Budget: values.budgetUsd > 0 || values.budgetTokens > 0,
 		Digest: Boolean(values.digestTo && values.mailflareUrl) && saved.mailflareKey && values.digestDay >= 0,
@@ -490,42 +484,6 @@ export function Sections({ data, ready, busy, run, active }: {
 									{...field("writerModel")}
 								/>
 							</Item>
-						</>
-					);
-				}}
-			</Section>
-			<Section
-				{...shared}
-				title="Image generation"
-				ready={ready["Image generation"]}
-				saveAction="save_image_generation"
-				initial={{
-					imageProvider: values.imageProvider,
-					imageBaseUrl: values.imageBaseUrl,
-					imageModel: values.imageModel,
-					imageApiKey: "",
-				}}
-			>
-				{(field, set) => {
-					const provider = imageProvider(field("imageProvider").value);
-					const endpoint = imageEndpoint(provider, field("imageBaseUrl").value, values);
-					const reuse = saved.llmApiKey && canReuseTextKey(provider, endpoint, values);
-					const same = provider === values.imageProvider && endpoint === imageEndpoint(values.imageProvider, values.imageBaseUrl, values);
-					return (
-						<>
-							<Select label="Image provider" className="w-full" items={IMAGE_PROVIDERS} value={provider} onValueChange={(value) => {
-								const next = String(value);
-								set("imageProvider", next);
-								set("imageModel", next === values.imageProvider ? values.imageModel : "");
-								set("imageApiKey", "");
-							}} />
-							{provider !== "off" && <>
-								{provider === "custom" && <Input className="w-full" label="Image API base URL" placeholder={values.llmProvider === "custom" ? values.llmBaseUrl : "https://api.example.com/v1"} {...field("imageBaseUrl")} />}
-								<Input className="w-full" label="Image model name" required {...field("imageModel")} />
-								<Input className="w-full" label={reuse || (same && saved.imageApiKey) ? "Image API key (optional)" : "Image API key"}
-									{...secret(same && saved.imageApiKey)} {...field("imageApiKey")} />
-								{reuse && <Note>Uses your text API key if no separate image key is saved.</Note>}
-							</>}
 						</>
 					);
 				}}

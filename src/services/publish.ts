@@ -52,7 +52,7 @@ async function readFacts(ctx: PluginContext, s: Settings, post: AutoPost): Promi
 /** Publish an entry. The host decides whether a plugin may. */
 async function publishEntry(ctx: PluginContext, collection: string, id: string): Promise<void> {
 	const content = ctx.content;
-	if (!content?.getVersioned || !content.publish) throw new Error("This EmDash version does not let plugins publish");
+	if (!content?.getVersioned || !content.publish) throw new Error("Strapi publishing is disabled");
 	const current = await content.getVersioned(collection, id);
 	if (!current) throw new Error("The draft is gone");
 	await content.publish(collection, id, { _rev: current._rev });
