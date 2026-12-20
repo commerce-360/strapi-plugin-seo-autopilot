@@ -25,6 +25,7 @@ import { publishNow } from "./services/publish";
 import { addToQueue, moveInQueue, pauseQueue, readQueue, removeFromQueue, runQueued, saveAutomation, saveSchedule, setQueueSlot, type NewItem } from "./services/queue";
 import { checkRanks } from "./services/ranks";
 import { refreshVisibility, runResearch } from "./services/research";
+import { runNumbersUpdate } from "./services/numbers-update";
 import { ensureSchedules } from "./services/schedules";
 import { exitSetup, finishSetup, passStep } from "./services/setup";
 import { fetchSetupKeywordMetrics } from "./services/setup-keywords";
@@ -84,6 +85,14 @@ async function saveSettings(ctx: PluginContext, values: Record<string, unknown>)
 		const amount = Number(values[key]);
 		if (Number.isFinite(amount) && amount >= -1) writes.push(ctx.settings.set(key, amount));
 	}
+	if (values.numbersHour !== undefined) {
+		const hour = Number(values.numbersHour);
+		if (Number.isInteger(hour) && hour >= 0 && hour <= 23) writes.push(ctx.settings.set("numbersHour", hour));
+	}
+	if (values.numbersWeekday !== undefined) {
+		const day = Number(values.numbersWeekday);
+		if (Number.isInteger(day) && day >= 0 && day <= 6) writes.push(ctx.settings.set("numbersWeekday", day));
+	}
 	await Promise.all(writes);
 	// A key is never sent to a different provider or address than the one it was saved for.
 	const after = await loadSettings(ctx);
@@ -115,6 +124,8 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 			await ensureSchedules(ctx);
 			return keyRemoved ? done("Settings saved. Enter the API key for the new AI provider.", "info") : done("Settings saved");
 		}
+		case "numbers_run":
+			return done(await runNumbersUpdate(ctx), "info");
 		case "check_setup":
 			return { ...done("Setup checked", "info"), checks: await checkSetup(ctx, value) };
 		case "save_image_generation":

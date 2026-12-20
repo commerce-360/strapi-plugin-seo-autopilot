@@ -241,6 +241,7 @@ function Jobs({ jobs, busy, run }: { jobs: Views["writer"]["jobs"]; busy: string
 					<summary className="cursor-pointer text-sm font-medium text-kumo-default">Latest brief: {brief.title}</summary>
 					<div className="mt-3 flex flex-col gap-2">
 						<Note>{brief.metaDescription}</Note>
+						{brief.uniqueAngle && <Note>{brief.uniqueAngle}</Note>}
 						{brief.outline.map((o) => (
 							<Note key={o.heading}>
 								<strong>{o.heading}:</strong> {o.points.join("; ")}

@@ -64,9 +64,13 @@ export function WriterWorkspace({ data, busy, run, jobId }: WriterWorkspaceProps
 								? <InputArea label="Edit search intent" value={intent[row.id] ?? brief.intent} onChange={(event) => setIntent({ ...intent, [row.id]: event.target.value })} />
 								: <Note>{brief.intent}</Note>}
 						</div>
+						{brief.uniqueAngle && <div className="grid gap-2">
+							<h4 className="font-semibold">Unique angle</h4>
+							<Note>{brief.uniqueAngle}</Note>
+						</div>}
 						<div key={row.id} className="writer-outline">
 							<h4 className="mb-1 font-semibold">Section outline</h4>
-							{brief.outline.map(({ heading, points, evidence }, index) => (
+							{brief.outline.map(({ heading, points, evidence, keywordHint }, index) => (
 								<details key={index} className="rounded-lg border border-kumo-line">
 									<summary className="cursor-pointer font-medium">
 										<Badge variant="secondary">{index + 1}</Badge>
@@ -75,6 +79,7 @@ export function WriterWorkspace({ data, busy, run, jobId }: WriterWorkspaceProps
 									</summary>
 									<div className="writer-wrap space-y-3 border-t border-kumo-line p-3">
 										<ul className="list-inside list-disc space-y-1">{points.map((point, i) => <li key={i}>{point}</li>)}</ul>
+										{keywordHint && <Note>{keywordHint}</Note>}
 										{evidence?.map((source) => <blockquote key={source.id} className="border-l border-kumo-line pl-3"><p>{source.passage}</p><TextLink href={source.url}>{source.title}</TextLink></blockquote>)}
 									</div>
 								</details>

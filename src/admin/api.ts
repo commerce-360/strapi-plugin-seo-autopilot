@@ -34,6 +34,7 @@ export const clearPrefill = () => {
 const SETTINGS_SAVED = "seo-autopilot:settings-saved";
 const NAV_CHANGED = "seo-autopilot:nav-changed";
 const KEYWORD_STATUS_CHANGED = "seo-autopilot:keyword-status-changed";
+const ACTIVITY_CHANGED = "seo-autopilot:activity-changed";
 let navState: Views["nav"] = { backlinks: false, unread: 0 };
 
 /** Cached navigation data, including the unread count on Overview. */
@@ -92,9 +93,13 @@ export function useView<K extends ViewName>(name: K, pollMs = 0) {
 
 	useEffect(() => {
 		void reload();
-		if (name !== "keywordStatus") return;
-		window.addEventListener(KEYWORD_STATUS_CHANGED, reload);
-		return () => window.removeEventListener(KEYWORD_STATUS_CHANGED, reload);
+		if (name === "keywordStatus") {
+			window.addEventListener(KEYWORD_STATUS_CHANGED, reload);
+			return () => window.removeEventListener(KEYWORD_STATUS_CHANGED, reload);
+		}
+		if (name !== "activity") return;
+		window.addEventListener(ACTIVITY_CHANGED, reload);
+		return () => window.removeEventListener(ACTIVITY_CHANGED, reload);
 	}, [name, reload]);
 
 	useEffect(() => {
@@ -116,6 +121,7 @@ export function useView<K extends ViewName>(name: K, pollMs = 0) {
 			const result = await post<ActionResult>("action", { action_id, ...options });
 			toasts.add({ title: result.message, variant: result.type === "error" ? "error" : "default" });
 			if (action_id === "save_settings") window.dispatchEvent(new Event(SETTINGS_SAVED));
+			if (action_id === "numbers_run") window.dispatchEvent(new Event(ACTIVITY_CHANGED));
 			if (action_id.startsWith("mention")) window.dispatchEvent(new Event(NAV_CHANGED));
 			if (action_id.startsWith("list_") || action_id.startsWith("queue_")) window.dispatchEvent(new Event(KEYWORD_STATUS_CHANGED));
 			await reload();

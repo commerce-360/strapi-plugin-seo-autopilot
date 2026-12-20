@@ -8,6 +8,7 @@ import { loadSettings } from "./lib/settings";
 import { queueSlotPlan } from "./lib/queue-schedule";
 import { queryAll, store } from "./lib/store";
 import { currentSpend } from "./services/budget";
+import { nextNumbersRun } from "./services/numbers-update";
 import { ga4Enabled, ga4LiveUsers, googleToken, gscEnabled } from "./services/google";
 import { readAuditArchive } from "./services/audit-history";
 import { healthKey, LINKS_KEY } from "./services/health";
@@ -453,7 +454,7 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 	},
 	/** Secrets never leave the server: the page only learns whether each one is stored. */
 	settings: async (ctx) => {
-		const [settings, spend] = await Promise.all([loadSettings(ctx), currentSpend(ctx)]);
+		const [settings, spend, numbersNextRun] = await Promise.all([loadSettings(ctx), currentSpend(ctx), nextNumbersRun(ctx)]);
 		const { tregToken, llmApiKey, imageApiKey, gscServiceAccount, pagespeedKey, mailflareKey, ...values } = settings;
 		const preset = PROVIDERS[values.llmProvider];
 		const writerDefault = preset.writerModel === preset.model ? values.llmModel : preset.writerModel;
@@ -472,6 +473,7 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 				mailflareKey: Boolean(mailflareKey),
 			},
 			spend,
+			numbersNextRun,
 		};
 	},
 	siteProfile: async (ctx) => {

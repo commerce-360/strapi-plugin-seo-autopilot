@@ -370,6 +370,7 @@ export interface Views {
 		values: Omit<Settings, SecretKey>;
 		saved: Record<SecretKey, boolean>;
 		spend: Spend;
+		numbersNextRun: string | null;
 	};
 	siteProfile: { profile: SiteProfile | null; newPosts: number };
 	activity: { tasks: Tasks; backlinkFailures: ReturnType<typeof backlinkActivity> };

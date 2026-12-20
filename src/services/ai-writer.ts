@@ -1,4 +1,5 @@
 import type { PluginContext } from "emdash";
+import { BRIEF_RULES, SECTION_RULES, formatGuidance, isFaqHeading } from "../lib/article-guidance";
 import { DEFAULT_SECTIONS } from "../lib/format";
 import { cleanText, outlineSummary, parseBlocks, restrictLinks, slugify, toMarkdown } from "../lib/blocks";
 import { store } from "../lib/store";
@@ -47,7 +48,7 @@ export async function writeBrief(
 ): Promise<{ brief: Brief; links: PageRef[]; linkFrom: NonNullable<Job["linkFrom"]> }> {
 	const sections = Math.min(job.sections ?? DEFAULT_SECTIONS, MAX_SECTIONS);
 	const published = job.links ?? [];
-	const brief = await complete<Omit<Brief, "outline"> & { outline: { heading: string; points: string[]; evidenceIds: string[] }[]; internalLinks: string[]; linkFrom: { url: string; reason: string }[] }>(ctx, s, {
+	const brief = await complete<Omit<Brief, "outline"> & { outline: { heading: string; points: string[]; format: string; keywordHint: string; evidenceIds: string[] }[]; internalLinks: string[]; linkFrom: { url: string; reason: string }[] }>(ctx, s, {
 		system: `You are an SEO content strategist. Write in language "${s.languageCode}". ${UNTRUSTED_NOTE}`,
 		maxTokens: 4000,
 		schema: object({
@@ -56,20 +57,23 @@ export async function writeBrief(
 			metaDescription: string,
 			slug: string,
 			intent: string,
+			uniqueAngle: string,
 			entities: array(string),
-			outline: array(object({ heading: string, points: array(string), evidenceIds: array(string) })),
+			outline: array(object({ heading: string, points: array(string), format: string, keywordHint: string, evidenceIds: array(string) })),
 			internalLinks: array(string),
 			linkFrom: array(object({ url: string, reason: string })),
 		}),
 		user: `Create a content brief for the primary keyword "${job.keyword}".
 The piece is ${FORMATS[job.format ?? "article"]}.
+${formatGuidance(job.format)}
 ${notes(job)}
-Plan at most ${sections} sections. Make the last one an FAQ answering the most relevant questions.
-seoTitle is at most 60 characters, metaDescription at most 155.
+${BRIEF_RULES}
+Plan at most ${sections} sections.
 internalLinks: the URLs of 3 to 5 of our published pages that the article should link to, taken exactly from the list below.
 linkFrom: up to 5 of those published pages that should add a link to this new article, each with a short reason.
 Both are empty when the list is empty.
 For each section, evidenceIds lists up to three IDs from the first-party excerpts that directly support its points. Leave it empty when there is no support.
+uniqueAngle: one or two sentences naming the specific new value this article adds, using first-party excerpts when they exist.
 ${profileText(await getProfile(ctx))}
 ${await guidelineText(ctx)}
 Our published pages:
@@ -93,10 +97,13 @@ ${evidenceText(evidence)}
 			metaDescription: cleanText(brief.metaDescription).slice(0, 170),
 			slug: slugify(brief.slug || job.keyword),
 			intent: cleanText(brief.intent),
+			uniqueAngle: cleanText(brief.uniqueAngle).slice(0, 400),
 			entities: brief.entities.map(cleanText).filter(Boolean),
-			outline: outline.map(({ heading, points, evidenceIds }) => ({
-				heading,
-				points,
+			outline: outline.map(({ heading, points, format, keywordHint, evidenceIds }) => ({
+				heading: cleanText(heading),
+				points: points.map(cleanText).filter(Boolean),
+				format: cleanText(format).slice(0, 80),
+				keywordHint: cleanText(keywordHint).slice(0, 160),
 				evidence: [...new Set(evidenceIds)].slice(0, 3).flatMap((id) => evidence.find((item) => item.id === id) ?? []),
 			})),
 		},
@@ -118,17 +125,23 @@ export async function writeSection(ctx: PluginContext, s: Settings, job: Job, in
 	const sources = (job.pages ?? []).map((p) => ({ title: p.title, url: p.url }));
 	const offerImage = job.imagePrompts && (index === 0 || index < brief.outline.length - 1) &&
 		(job.blocks ?? []).filter((block) => block.type === "image-placeholder").length < 2;
+	const faq = isFaqHeading(section.heading);
 	const result = await complete<{ blocks: unknown; imagePrompt?: string }>(ctx, s, {
 		model: s.writerModel,
-		system: `You are an expert writer. Write in language "${s.languageCode}". Plain text only: no HTML and no Markdown inside block text, except links written as [anchor](url) using only the URLs given. Do not invent statistics, quotes, prices or product facts. When a claim comes from a source page, link that page. When a claim needs a source you do not have, end the sentence with "[source needed]". ${UNTRUSTED_NOTE}`,
+		system: `You are an expert writer. Write in language "${s.languageCode}". Plain text only: no HTML and no Markdown inside block text, except links written as [anchor](url) using only the URLs given. ${SECTION_RULES} ${UNTRUSTED_NOTE}`,
 		maxTokens: 3000,
 		schema: object({ blocks: BLOCKS_SCHEMA, ...(offerImage ? { imagePrompt: string } : {}) }),
 		user: `Article: "${brief.title}". Search intent: ${brief.intent}. Primary keyword: "${job.keyword}".
 All sections: ${brief.outline.map((o) => o.heading).join(" | ")}
 Format: ${FORMATS[job.format ?? "article"]}.
+${formatGuidance(job.format)}
 ${notes(job)}
+${brief.uniqueAngle ? `Unique angle to deliver: ${brief.uniqueAngle}` : ""}
 Write ONLY section ${index + 1}: "${section.heading}", about 200-300 words. Start with a level 2 heading.
-Open with the answer, use short paragraphs, and do not repeat what earlier sections said.
+${index === 0 ? `This is the opening section. Put the primary keyword in the first 100 words and answer the query in the first 40 to 60 words.` : "Do not repeat what earlier sections said."}
+${faq ? "This is the FAQ. Use a level 3 heading for each question and answer it in 40 to 60 words." : ""}
+${section.format ? `Section format: ${section.format}` : ""}
+${section.keywordHint ? `Keyword guidance: ${section.keywordHint}` : ""}
 End of the previous section: ${toMarkdown(job.blocks ?? []).slice(-600) || "(this is the first section)"}
 Points to cover: ${section.points.join("; ")}
 ${offerImage ? `Set imagePrompt to a short description of a relevant illustration, using concrete words suitable for an image search. ${index > 0 ? "Leave it empty if no image would help. " : ""}Do not put image instructions in the article prose.` : ""}

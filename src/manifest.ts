@@ -82,6 +82,17 @@ export const SETTINGS_SCHEMA = {
 		default: "off",
 	},
 	keywordLimit: { type: "number", label: "Ranked keywords per refresh", default: 1000 },
+	numbersHour: { type: "number", label: "SEO numbers update hour (UTC)", default: 1 },
+	numbersFrequency: {
+		type: "select",
+		label: "SEO numbers update frequency",
+		options: [
+			{ value: "daily", label: "Every day" },
+			{ value: "weekly", label: "Every week" },
+		],
+		default: "daily",
+	},
+	numbersWeekday: { type: "number", label: "SEO numbers update weekday", default: 1 },
 } as const;
 
 /** Editor draft access needs an explicit collection list. Edit it to match your site. */

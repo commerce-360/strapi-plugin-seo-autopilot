@@ -76,6 +76,7 @@ export const HELP = {
 		</Help>
 	),
 	brandTerms: <Help title="How brand terms are used">Your brand and product names. Used to measure how often AI answers mention you.</Help>,
+	numbersHour: <Help title="When the SEO numbers update">Overview, Keywords, Audit and the other stored numbers refresh at this UTC hour, every day or every week. Opening a page or saving this setting does not start a refresh. Run now starts the same jobs immediately. Keyword and backlink refreshes still wait until they are due.</Help>,
 
 	backlinks: (
 		<Help title="What backlinks add and cost">

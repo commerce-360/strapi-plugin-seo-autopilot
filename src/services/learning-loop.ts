@@ -3,6 +3,7 @@ import type { PluginContext } from "emdash";
 import { cleanText, outlineSummary, parseBlocks } from "../lib/blocks";
 import { newId, now, store } from "../lib/store";
 import type { PageOutline, Proposal, Serp, Settings } from "../types";
+import { REFRESH_RULES } from "../lib/article-guidance";
 import { BLOCKS_SCHEMA, guidelineText, UNTRUSTED_NOTE } from "./ai-writer";
 import { array, complete, object, string } from "./llm";
 
@@ -25,8 +26,9 @@ export async function analyzePost(
 			lessons: array(string),
 		}),
 		user: `Target keyword: "${input.keyword}".
+${REFRESH_RULES}
 Find missing subtopics (at most 3, each with ready-to-insert blocks of about 120-180 words starting with a level 2 heading), outdated sections and weak search intent alignment (describe in summary).
-title and metaDescription: improved values, or empty strings if the current ones are good.
+title and metaDescription: improved values, or empty strings if the current ones are good. A rewritten title is 50 to 60 characters with the keyword near the front. A rewritten description is 130 to 150 characters and does not repeat the title.
 lessons: at most 2 short reusable writing guidelines for this site.
 ${await guidelineText(ctx)}
 

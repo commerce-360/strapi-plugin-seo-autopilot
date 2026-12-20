@@ -1,8 +1,21 @@
 # SEO Autopilot for EmDash
 
-Native EmDash plugin with React admin pages. It measures how a site does in search and in AI answers (keywords, intents, competitors, citations) and lists the actions that raise those numbers.
+Mini Ahrefs / SemRush plugin for EmDash. It measures how a site does in search and in AI answers (keywords, intents, competitors, citations) and lists the actions that raise those numbers.
 
 Google Search Console is the main data source for your own site; Treg covers keyword metrics, competitors, search results, crawls, AI answers and backlinks. Each number shows its source: **GSC** (measured), **Treg** (Treg estimate) or **AI** (the model's reading). Where Search Console and Treg both have a value, Search Console wins.
+
+<p align="center">
+  <img src="screenshots/overview.png" alt="Overview" width="960"><br>
+</p>
+
+<table>
+  <tr>
+    <td align="center"><img src="screenshots/keywords.png" alt="Keywords" width="420"><br>Keywords</td>
+    <td align="center"><img src="screenshots/pages.png" alt="Pages" width="420"><br>Pages</td>
+    <td align="center"><img src="screenshots/content.png" alt="Content" width="420"><br>Content</td>
+    <td align="center"><img src="screenshots/audit.png" alt="Audit" width="420"><br>Audit</td>
+  </tr>
+</table>
 
 ## What it does
 
@@ -84,15 +97,15 @@ AI output is only ever saved as a **new draft**, or proposed as an editor patch 
 | Post results | daily | reads posts at 28 and 56 days, queues refreshes, learns weights |
 | Rank checks | every 10 minutes | collects results, queues keywords older than 22 hours |
 | Buyer questions | every 10 minutes | 4 checks per run, each question monthly (billed, after the first manual check) |
-| On-page checks | 05:00 daily | also lists new published posts and finds internal link ideas |
-| Search Console sync | 06:00 daily | 300 pages, 300 queries, 16 months of daily totals, a monthly position snapshot |
-| GA4 sync | 06:30 daily | |
+| On-page checks | 01:00 | also lists new published posts and finds internal link ideas. Website → Update numbers sets the hour and whether this is daily or weekly |
+| Search Console sync | 01:10 | 300 pages, 300 queries, 16 months of daily totals, a monthly position snapshot |
+| GA4 sync | 01:20 | |
 | Digest | 08:00 on the chosen weekday | |
 | URL Inspection | every 15 minutes | 5 per run, 50 a day, each post weekly |
 | Speed | every 20 minutes | one of the top 20 pages, each weekly |
 | Crawl | hourly check | starts monthly (billed, once Treg is set up), up to 500 pages |
-| Keyword refresh | 07:30 daily check | monthly (billed), only after the first refresh by hand |
-| Backlink refresh | 07:45 daily check | monthly (billed), only with backlinks on and after the first refresh by hand |
+| Keyword refresh | 01:30 check | monthly (billed), only after the first refresh by hand |
+| Backlink refresh | 01:40 check | monthly (billed), only with backlinks on and after the first refresh by hand |
 
 ## Local development
 
@@ -193,6 +206,7 @@ This is a native plugin: it runs inside the site's Worker, **not in a sandbox**.
 - Content score compares your text with the headings of the competitor pages already fetched.
 - Models: with Anthropic, briefs and analysis default to `claude-opus-5-5` and section writing to `claude-sonnet-5-5`, both at effort `low`. OpenAI and OpenRouter default to `gpt-4.1-mini`.
 - Drafts may link to your published pages and to the pages read from the search results. Claims without a source are marked `[source needed]`.
+- Briefs stay inside topics the site can cover, name a unique angle from first-party excerpts, and place the keyword in the title, slug, description and opening. Sections open with the answer. Competitor outlines skip encyclopedias, social networks, marketplaces and similar ranking pages when a real competitor URL is available.
 - Competitor and search text is untrusted: it is marked as data in prompts, HTML is stripped from output, links are limited to the addresses offered, and learned guidelines can be removed on Performance. The site profile is built from your content and search queries, and is shown for review.
 
 ## Publishing

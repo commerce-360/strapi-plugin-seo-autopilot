@@ -7,6 +7,7 @@ import { useView, type Run } from "../api";
 import { JSON_MODES, PROVIDERS, type Provider } from "../../lib/providers";
 import type { Check } from "../../services/setup-check";
 import type { TaskName } from "../../services/schedules";
+import { formatNumbersRun, NUMBER_FREQUENCIES, NUMBER_HOURS, NUMBER_WEEKDAYS, numbersFrequency, numbersLabel } from "../../services/numbers-schedule-utils";
 import { number } from "../../lib/format";
 import { Pill } from "../kit";
 import { WebsiteProfile } from "../profile";
@@ -60,7 +61,7 @@ export function Settings() {
 								<Sections data={data} ready={ready} busy={busy} run={run} active={shown} />
 								{active === "Website" && (
 									<>
-										{!editing && <WebsiteCard data={data} onEdit={() => setEditing(true)} />}
+										{!editing && <WebsiteCard data={data} busy={busy} run={run} onEdit={() => setEditing(true)} />}
 										<IntegrationsCard data={data} onOpen={() => go("Integrations")} />
 										<TrackingCard data={data} onOpen={() => go("Tracking")} onSite={() => setEditing(true)} />
 										<AiCard data={data} onOpen={() => go("AI Settings")} />
@@ -121,9 +122,18 @@ function Card2({ title, note, action, children }: { title: string; note: string;
 	);
 }
 
-function WebsiteCard({ data: { values }, onEdit }: { data: Data; onEdit: () => void }) {
+function WebsiteCard({ data: { values, numbersNextRun }, busy, run, onEdit }: { data: Data; busy: string; run: Run; onEdit: () => void }) {
 	return (
-		<Card2 title="Website settings" note="Basic information about your website" action={<Button size="sm" variant="secondary" onClick={onEdit}>Edit</Button>}>
+		<Card2
+			title="Website settings"
+			note="Basic information about your website"
+			action={
+				<div className="flex items-center gap-2">
+					<Button size="sm" variant="secondary" loading={busy === "numbers_run:"} disabled={Boolean(busy)} onClick={() => void run("numbers_run")}>Run now</Button>
+					<Button size="sm" variant="secondary" onClick={onEdit}>Edit</Button>
+				</div>
+			}
+		>
 			<Line label="Website URL">{values.targetDomain ? <a className="text-kumo-link" href={`https://${values.targetDomain}`} target="_blank" rel="noreferrer">https://{values.targetDomain}</a> : "—"}</Line>
 			<Line label="Default country">{COUNTRIES[values.locationCode] ?? `Location ${values.locationCode}`}</Line>
 			<Line label="Language">{values.languageCode || "—"}</Line>
@@ -131,6 +141,8 @@ function WebsiteCard({ data: { values }, onEdit }: { data: Data; onEdit: () => v
 			<Line label="Tracked collections">{values.trackedCollections.join(", ") || "—"}</Line>
 			<Line label="Brand terms">{values.brandTerms.join(", ") || "—"}</Line>
 			<Line label="Collection for AI drafts">{values.draftCollection || "—"}</Line>
+			<Line label="Update numbers">{numbersLabel(values.numbersFrequency, values.numbersHour ?? 1, values.numbersWeekday ?? 1)}</Line>
+			<Line label="Next run">{formatNumbersRun(numbersNextRun)}</Line>
 		</Card2>
 	);
 }
@@ -309,15 +321,23 @@ export function Sections({ data, ready, busy, run, active }: {
 				{...shared}
 				title="Site"
 				ready={ready.Site}
+				action={
+					<Button type="button" loading={busy === "numbers_run:"} disabled={Boolean(busy)} onClick={() => void run("numbers_run")}>
+						Run now
+					</Button>
+				}
 				initial={{
 					trackedCollections: values.trackedCollections.join(", "),
 					brandTerms: values.brandTerms.join(", "),
 					locationCode: String(values.locationCode),
 					languageCode: values.languageCode,
 					draftCollection: values.draftCollection,
+					numbersFrequency: numbersFrequency(values.numbersFrequency),
+					numbersHour: String(values.numbersHour ?? 1),
+					numbersWeekday: String(values.numbersWeekday ?? 1),
 				}}
 			>
-				{(field) => (
+				{(field, set) => (
 					<>
 						<Item help={HELP.trackedCollections}>
 							<Input className="w-full" label="Tracked collections (comma separated)" {...field("trackedCollections")} />
@@ -334,6 +354,32 @@ export function Sections({ data, ready, busy, run, active }: {
 						<Item help={HELP.brandTerms}>
 							<Input className="w-full" label="Brand and product terms (comma separated)" {...field("brandTerms")} />
 						</Item>
+						<Item help={HELP.numbersHour}>
+							<Select
+								label="Update numbers"
+								className="w-full"
+								value={field("numbersFrequency").value}
+								onValueChange={(value) => set("numbersFrequency", String(value))}
+								items={NUMBER_FREQUENCIES}
+							/>
+						</Item>
+						{field("numbersFrequency").value === "weekly" && (
+							<Select
+								label="Day"
+								className="w-full"
+								value={field("numbersWeekday").value}
+								onValueChange={(value) => set("numbersWeekday", String(value))}
+								items={NUMBER_WEEKDAYS}
+							/>
+						)}
+						<Select
+							label="Time"
+							className="w-full"
+							value={field("numbersHour").value}
+							onValueChange={(value) => set("numbersHour", String(value))}
+							items={NUMBER_HOURS}
+						/>
+						<Note>{`Next run: ${formatNumbersRun(data.numbersNextRun)}`}</Note>
 						<Note>
 							{values.targetDomain
 								? `Domain: ${values.targetDomain} (from your site URL, or the Search Console property)`

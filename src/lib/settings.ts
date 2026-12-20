@@ -3,6 +3,7 @@ import type { Settings } from "../types";
 import { IMAGE_GENERATION_KEY, readImageSettings } from "./image-providers";
 import { isProvider, JSON_MODES, PROVIDERS, type JsonMode } from "./providers";
 import { readSettingsValues } from "./settings-values";
+import { numbersFrequency, numbersHour, numbersWeekday } from "../services/numbers-schedule-utils";
 
 export const SECRET_KEYS = [
 	"tregToken",
@@ -29,6 +30,7 @@ export const TEXT_KEYS = [
 	"mailflareMailboxId",
 	"brandTerms",
 	"backlinks",
+	"numbersFrequency",
 ] as const;
 
 const SETTINGS_KEYS = [
@@ -40,6 +42,8 @@ const SETTINGS_KEYS = [
 	"budgetTokens",
 	"digestDay",
 	"keywordLimit",
+	"numbersHour",
+	"numbersWeekday",
 ] as const;
 
 /** Read current settings, including on installations with retired credentials. */
@@ -88,6 +92,9 @@ export async function loadSettings(ctx: PluginContext): Promise<Settings> {
 		brandTerms: list(text("brandTerms")),
 		backlinks: text("backlinks") === "on",
 		keywordLimit: Math.min(1000, amount("keywordLimit") || 1000),
+		numbersHour: numbersHour(stored.get("numbersHour")),
+		numbersFrequency: numbersFrequency(stored.get("numbersFrequency")),
+		numbersWeekday: numbersWeekday(stored.get("numbersWeekday")),
 	};
 }
 

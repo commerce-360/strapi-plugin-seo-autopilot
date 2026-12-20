@@ -39,6 +39,12 @@ export interface Settings extends ImageSettings {
 	backlinks: boolean;
 	/** Most ranked keywords fetched per refresh. Billed per row. */
 	keywordLimit: number;
+	/** UTC hour when Overview, Keywords, Audit and the other stored numbers refresh. Default 1. */
+	numbersHour: number;
+	/** How often those numbers refresh. Default daily. */
+	numbersFrequency: "daily" | "weekly";
+	/** Weekday for a weekly refresh. 0 = Sunday. Default Monday. */
+	numbersWeekday: number;
 }
 
 export interface Keyword {
@@ -202,7 +208,15 @@ export interface Brief {
 	slug: string;
 	intent: string;
 	entities: string[];
-	outline: { heading: string; points: string[]; evidence?: import("./services/writer-types").WriterEvidence[] }[];
+	/** What this article adds that ranking pages do not. */
+	uniqueAngle?: string;
+	outline: {
+		heading: string;
+		points: string[];
+		format?: string;
+		keywordHint?: string;
+		evidence?: import("./services/writer-types").WriterEvidence[];
+	}[];
 }
 
 export interface Research {

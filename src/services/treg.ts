@@ -4,6 +4,7 @@
  */
 import type { PluginContext } from "emdash";
 import { cleanText } from "../lib/blocks";
+import { isReferenceSerp } from "../lib/serp-competitors";
 import { errorMessage, RateLimitError, requestJson, ServiceError, setCooldown } from "../lib/http";
 import type { AiVisibility, CitedFeature, Keyword, KeywordRecord, MonthMetrics, PageOutline, Serp, Settings, SharedKeyword } from "../types";
 import { checkBudget, recordSpend } from "./budget";
@@ -707,12 +708,11 @@ export async function pageOutlines(ctx: PluginContext, s: Settings, urls: string
 	return pages;
 }
 
-/** Top competitor URLs, excluding our own domain. */
+/** Top competitor URLs, excluding our own domain and reference or platform pages. */
 export function competitorUrls(result: Serp, s: Settings, count = 3): string[] {
-	return result.organic
-		.filter((item) => item.domain !== s.targetDomain)
-		.slice(0, count)
-		.map((item) => item.url);
+	const others = result.organic.filter((item) => item.domain !== s.targetDomain);
+	const rivals = others.filter((item) => !isReferenceSerp(item.domain, item.url));
+	return (rivals.length ? rivals : others).slice(0, count).map((item) => item.url);
 }
 
 interface ContentItem {
