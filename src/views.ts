@@ -372,6 +372,7 @@ export interface Views {
 		summaries: Health;
 		issues: Row<Issue>[];
 		tasks: Tasks;
+		inspectionSource: "direct" | "worker" | "unconfigured";
 		inspected: { indexed: number; notIndexed: number; pending: number };
 		links: { most: LinkedPage[]; orphans: LinkedPage[] };
 	};
