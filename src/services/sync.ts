@@ -353,7 +353,7 @@ async function defaultKeywords(ctx: PluginContext, pages: PageSnapshot[]): Promi
 
 export async function syncAnalytics(ctx: PluginContext): Promise<string> {
 	const s = await loadSettings(ctx);
-	if (!ga4Enabled(s)) return "GA4 is not set up";
+	if (!ga4Enabled(s)) return s.analyticsDate ? "Showing the latest worker report from "+s.analyticsDate.slice(0,10) : "GA4 is not set up";
 	const token = await googleToken(ctx, s);
 	const [rows, views] = await Promise.all([ga4LandingPages(ctx, s, token), ga4PageViews(ctx, s, token)]);
 	await ctx.kv.set(VIEWS_KEY, views);

@@ -150,12 +150,21 @@ function WebsiteCard({ data: { values, numbersNextRun }, busy, run, onEdit }: { 
 }
 
 function IntegrationsCard({ data: { values, saved }, onOpen }: { data: Data; onOpen: () => void }) {
+	const google = Boolean(values.ga4PropertyId && saved.gscServiceAccount);
+	const gaNote = values.analyticsDate ? "SEO worker · last report " + values.analyticsDate.slice(0,10) : ({
+	  "ambiguous":"Several web streams match. Confirm the site measurement ID.",
+	  "no-stream":"No matching web stream visible to the reporting account.",
+	  "access-required":"Grant the reporting account Viewer access to the GA4 property.",
+	  "unavailable":"Analytics report unavailable. Check access and the last worker run."
+	} as Record<string,string>)[values.analyticsStatus??""] ?? "Page views and live users";
+	const mail = Boolean(values.mailflareUrl && saved.mailflareKey && values.mailflareFrom && values.mailflareMailboxId);
+	const digest = Boolean(values.digestTo && (mail || values.digestTransport));
 	const rows: [string, string, boolean][] = [
 		["Google Search Console", values.reportDate && !saved.gscServiceAccount ? "Search worker · report received " + values.reportDate.slice(0,10) : "Clicks, impressions, index status", Boolean(values.reportDate || (saved.gscServiceAccount && values.gscSiteUrl))],
-		["Google Analytics 4", "Page views and live users", saved.gscServiceAccount && Boolean(values.ga4PropertyId)],
+		["Google Analytics 4", google ? "Page views and live users" : gaNote, google || Boolean(values.analyticsDate)],
 		["Treg", "Keywords, competitors, AI answers", saved.tregToken],
-		["PageSpeed / CrUX", "Core Web Vitals", saved.pagespeedKey],
-		["Weekly digest (Mailflare)", "Optional email report", saved.mailflareKey && Boolean(values.digestTo && values.mailflareUrl)],
+		["PageSpeed / CrUX", values.speedWorkerDate && !saved.pagespeedKey ? "SEO worker · request a mobile check in Audit" : "Core Web Vitals", Boolean(values.speedWorkerDate || saved.pagespeedKey)],
+		[!mail && values.digestTransport ? "Weekly digest (Strapi)" : "Weekly digest (Mailflare)", digest && values.digestDay<0 ? "Connected · delivery paused" : "Optional email report", digest],
 	];
 	return (
 		<Card2 title="Integrations" note="Connect your data sources" action={<button type="button" className="sa-link" onClick={onOpen}>Manage all →</button>}>
@@ -168,7 +177,11 @@ function IntegrationsCard({ data: { values, saved }, onOpen }: { data: Data; onO
 					</span>
 					<span className="seo-line-value" style={{ display: "flex", alignItems: "center", gap: 8 }}>
 						<Pill tone={on ? "green" : "gray"}>{on ? "Connected" : "Not connected"}</Pill>
-						<Button size="sm" variant="secondary" onClick={onOpen}>{on ? "Manage" : "Connect"}</Button>
+						<Button size="sm" variant="secondary" onClick={()=>{
+							onOpen();
+							const section=name==="Treg"?"Treg":name.startsWith("Weekly digest")?"Digest":"Google";
+							requestAnimationFrame(()=>document.getElementById("provider-"+section)?.scrollIntoView({block:"start"}));
+						}}>{on ? "Manage" : "Connect"}</Button>
 					</span>
 				</div>
 			))}
@@ -302,9 +315,9 @@ export function readiness({ values, saved }: Data): Record<SectionTitle, boolean
 		"AI Provider": saved.llmApiKey && Boolean(values.llmBaseUrl && (values.llmModel || PROVIDERS[values.llmProvider]?.model)),
 		"Image generation": values.imageProvider === "off" || Boolean(endpoint && values.imageModel &&
 			(saved.imageApiKey || (saved.llmApiKey && canReuseTextKey(values.imageProvider, endpoint, values)))),
-		Google: Boolean(values.reportDate || (saved.gscServiceAccount && values.gscSiteUrl)),
+		Google: Boolean(values.reportDate || values.analyticsDate || values.speedWorkerDate || saved.pagespeedKey || (saved.gscServiceAccount && values.gscSiteUrl)),
 		Budget: values.budgetUsd > 0 || values.budgetTokens > 0,
-		Digest: Boolean(values.digestTo && values.mailflareUrl) && saved.mailflareKey && values.digestDay >= 0,
+		Digest: Boolean(values.digestTo && (values.digestTransport || (values.mailflareUrl && saved.mailflareKey && values.mailflareFrom && values.mailflareMailboxId))) && values.digestDay >= 0,
 	};
 }
 
@@ -542,6 +555,8 @@ export function Sections({ data, ready, busy, run, active }: {
 			>
 				{(field) => (
 					<>
+						{values.analyticsDate && !(values.ga4PropertyId && saved.gscServiceAccount) && <Note>Page views and organic landing pages sync through the SEO worker. Live user counts require direct GA4 access.</Note>}
+						{values.speedWorkerDate && !saved.pagespeedKey && <Note>The SEO worker handles speed checks requested in Audit. Its key stays with the worker.</Note>}
 						{values.reportDate && !saved.gscServiceAccount && <Note>Google reports and sampled inspections already sync through the search worker. A service account enables direct Google API requests and daily charts.</Note>}
 						<Item help={HELP.gscServiceAccount}>
 							<Input className="w-full" label="Service account JSON" {...secret(saved.gscServiceAccount)} {...field("gscServiceAccount")} />
@@ -777,7 +792,7 @@ function Section({ title, note, ready, initial, checkable, action, busy, run, ac
 	const icon = active === "Integrations" ? INTEGRATION_ICONS[title] : undefined;
 	const [name, description] = CARD[title];
 	const form = (
-		<form className={icon ? "seo-integration-form" : "sa-card"} style={{ gap: 20 }} onSubmit={(e) => void submit(e)}>
+		<form id={"provider-"+title} className={icon ? "seo-integration-form" : "sa-card"} style={{ gap: 20 }} onSubmit={(e) => void submit(e)}>
 			{!icon && (
 				<>
 					<header>

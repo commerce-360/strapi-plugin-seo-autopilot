@@ -20,7 +20,7 @@ npm pack
 Run the following in your Strapi application, adjusting the path to the archive. Keep the archive available to your CI build if you use a file dependency.
 
 ```sh
-npm install ../strapi-plugin-seo-autopilot/strapi-plugin-seo-autopilot-0.3.1.tgz
+npm install ../strapi-plugin-seo-autopilot/strapi-plugin-seo-autopilot-0.4.0.tgz
 ```
 
 Merge the plugin entry into your existing `config/plugins.ts`. Replace the UID and field names with those from your collection type.
@@ -124,3 +124,5 @@ Each workspace can supply a server-side loadReports adapter for its verified dom
 When a direct Google service account is absent, the plugin imports the latest worker report and sampled inspections on workspace access. The Pages view also includes published content without traffic. The original engine rows remain available under Search engine reports by URL. Rolling snapshots stay separate from daily Google data.
 
 Use Settings to test Treg and AI connections. Hosts can pin provider settings per site using settings and approve custom HTTPS destinations with allowOrigins. Keep keys on the server. **Crawl with Treg** runs the provider crawl. **Check live pages** reads up to twelve published URLs per click from the selected origin. Opening the workspace only reads local content and the host's saved reports.
+
+A host can provide domain-scoped GA4 and speed results through loadProviders and accept explicit mobile checks through requestSpeed. Return the aggregate shape in src/lib/worker.ts, excluding secrets. Daily analytics and organic landing metrics use the imported window. Direct access takes precedence and enables realtime users. Scheduled plugin tasks never request a new worker speed measurement.
