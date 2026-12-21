@@ -382,6 +382,9 @@ export interface Views {
 	};
 	settings: {
 		managed?: string[];
+		manualTreg?: boolean;
+		weekly?: { week: string; generatedAt: string; text: string } | null;
+		subscribed?: boolean;
 		providerConfigError?:boolean;
 		values: Omit<Settings, SecretKey>;
 		saved: Record<SecretKey, boolean>;

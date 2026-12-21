@@ -12,6 +12,7 @@ import { defaults, siteFor, validate, type Config } from "./config";
 import { context } from "./context";
 import { inventory } from "./inventory";
 import { record } from "./store";
+import { subscribe, subscribers, weeklyReport } from "./weekly";
 import { scheduler } from "./schedules";
 import { schedulePublication } from "./publication";
 
@@ -159,7 +160,7 @@ function controllers({ strapi }: Host) {
 						(path === "/action" && input?.action_id !== "onpage_run"))
 				)
 					return http.forbidden("Only local audits are enabled");
-				const ctx = context(strapi, config, id, schedules?.forSite(id));
+				const ctx = context(strapi, config, id, schedules?.forSite(id), path === "/view");
 				try {
 					let data;
 					switch (path) {
@@ -178,12 +179,25 @@ function controllers({ strapi }: Host) {
 								data = {
 									...data,
 									managed: Object.keys(site.settings ?? {}),
+									manualTreg: site.manualTreg,
+									...(site.adminDigests ? {
+										weekly: await weeklyReport(strapi, site, ctx).then(({week,generatedAt,text}) => ({week,generatedAt,text})).catch(() => null),
+										subscribed: !!(await subscribers(strapi,id).get(String(http.state?.user?.id))),
+									} : {}),
 									providerConfigError: !!site.providerConfigError,
 								};
 							if (site.loadReports && ["home", "performance", "sitePages", "rankings"].includes(input.name))
 								data = { ...data, reports: await site.loadReports(strapi, input.name) };
 							break;
 						case "/action":
+							if (input.action_id === "subscribe_weekly" || input.action_id === "unsubscribe_weekly") {
+								if (!site.adminDigests || !http.state?.user?.isActive || !http.state.user.email)
+									return http.forbidden("Weekly email is unavailable.");
+								const enabled = input.action_id === "subscribe_weekly";
+								await subscribe(strapi, id, http.state.user.id, enabled);
+								data = { type: "success", message: enabled ? "Weekly reports will go to your Strapi account email." : "Weekly email stopped." };
+								break;
+							}
 							if (input.action_id === "save_settings" && site.settings && input.values) {
 								const locked = Object.keys(site.settings).filter((key) => {
 									const next = input.values[key];
@@ -315,7 +329,7 @@ export default {
 					if (site.auditOnly || (owner && owner !== siteId)) continue;
 					for (const [alias, m] of Object.entries(site.collections)) {
 						if (uid !== m.uid) continue;
-						const ctx = context(strapi, config, siteId, schedules?.forSite(siteId));
+						const ctx = context(strapi, config, siteId, schedules?.forSite(siteId), true);
 						if (
 							site.loadReports &&
 							(params.action === "publish" ||

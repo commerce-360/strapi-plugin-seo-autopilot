@@ -15,6 +15,8 @@ import { recordSpend, currentSpend } from "../src/services/budget";
 import { postChecklist } from "../src/ui/post-checklist";
 import { duePublications, schedulePublication } from "../strapi/server/publication";
 import plugin from "../strapi/server";
+import { weekStart, deliverWeekly, weeklyReport, subscribe, subscribers } from "../strapi/server/weekly";
+import { scheduler } from "../strapi/server/schedules";
 
 function example(): Config {
 	const articles = { uid: "api::article.article", path: "/guides/{slug}", scope: { site: "alpha" } };
@@ -673,4 +675,107 @@ test("worker reports power settings, performance and manual speed checks without
 	assert.equal(request.message, "Queued");
 	assert.deepEqual(queued, [site.origin + "/guides/b"]);
 	assert.equal(((await view(context(strapi, config, "bravo"), { name: "performance" })) as any).ga4, false);
+});
+
+test("manual research blocks background requests and leaves on-demand Treg available", async (t) => {
+	const { config, strapi } = await fixture(t);
+	const site = config.sites.alpha;
+	Object.assign(site, { network: true, cron: true, manualTreg: true });
+	const calls = t.mock.method(globalThis, "fetch", async () => new Response("{}"));
+	const url = "https://treg.to/call/dataforseo/";
+	for (const method of ["POST", "GET"]) {
+		await assert.rejects(httpFor(site, true).fetch(url, { method }), /manually/);
+	}
+	const tasks: Record<string, any> = {};
+	strapi.cron = { add: (jobs: object) => Object.assign(tasks, jobs), jobs: [] };
+	const timer = scheduler(strapi, config);
+	await timer.start();
+	for (const name of ["ranks", "crawl", "keywords", "prompts", "backlinks", "queueResearch"]) {
+		await tasks["seo-autopilot:alpha:" + name].task();
+		assert.equal(await collection(strapi.db.connection, "alpha", "leases").get(name), null);
+	}
+	assert.equal(calls.mock.callCount(), 0);
+	await httpFor(site).fetch(url, { method: "POST" });
+	assert.equal(calls.mock.callCount(), 1);
+});
+
+test("weekly summaries use observed property totals once per week and keep email off by default", async (t) => {
+	const { config, strapi } = await fixture(t);
+	const site = config.sites.alpha;
+	site.adminDigests = true;
+	assert.throws(() => validate(config));
+	let reads = 0;
+	Object.assign(site, {
+		network: true, cron: true, manualTreg: true,
+		loadReports: async () => {
+			reads++;
+			return [
+				{ engine: "Google Search Console", availability: "observed", start: "2026-11-20", end: "2026-12-18", clicks: 12, impressions: 120, ctr: 0.1, position: 4 },
+				{ engine: "Bing", availability: "unavailable", clicks: 0, impressions: 0 },
+			];
+		},
+		loadProviders: async () => ({
+			analytics: { daily: [{ date: "2026-12-18", views: 15 }] },
+			speed: { observedAt: "2026-12-14T12:00:00Z", vitals: { score: 93, lcp: 1800, cls: 0.01 } },
+		}),
+	});
+	validate(config);
+	const ctx = context(strapi, config, "alpha", undefined, true);
+	const at = new Date("2026-12-21T08:00:01Z");
+	assert.equal(weekStart(new Date("2026-12-21T07:59:59Z")), "2026-12-14");
+	assert.equal(weekStart(at), "2026-12-21");
+	const network = t.mock.method(globalThis, "fetch", async () => new Response("{}"));
+	const email = t.mock.fn();
+	strapi.plugin = () => ({ service: () => ({ send: email }) });
+	await deliverWeekly(strapi, "alpha", site, ctx, at);
+	const report = await weeklyReport(strapi, site, ctx, at);
+	assert.equal(reads, 1);
+	assert.match(report.text, /alpha.example/);
+	assert.match(report.text, /12 clicks · 120 impressions · 10.0% CTR/);
+	assert.doesNotMatch(report.text, /Bing|No Search Console/);
+	assert.match(report.text, /15 page views/);
+	assert.match(report.text, /Score 93/);
+	assert.equal(await context(strapi, config, "bravo").kv.get("strapi:weekly"), null);
+	await weeklyReport(strapi, site, ctx, new Date("2026-12-28T08:00:00Z"));
+	assert.equal(reads, 2);
+	assert.equal(network.mock.callCount(), 0);
+	assert.equal(email.mock.callCount(), 0);
+});
+
+test("weekly opt-in is per admin and site, rechecks permissions and claims at most one delivery", async (t) => {
+	const { config, strapi, ctx } = await fixture(t);
+	const site = config.sites.alpha;
+	Object.assign(site, { network: true, cron: true, adminDigests: true, loadReports: async () => [] });
+	strapi.config = { get: () => config };
+	const handlers = plugin.controllers.autopilot({ strapi });
+	const http: any = {
+		request: { body: { site: "alpha", input: { action_id: "subscribe_weekly", values: { id: 6 } } } },
+		set() {}, forbidden() { this.blocked = true; },
+	};
+	await handlers.action(http);
+	assert.ok(http.blocked);
+	http.state = { user: { id: 7, isActive: true, email: "admin@example.test" } };
+	await handlers.action(http);
+	const subscriptions = subscribers(strapi, "alpha");
+	assert.ok(await subscriptions.get("7"));
+	assert.equal(await subscriptions.get("6"), null);
+	assert.equal(await subscribers(strapi, "bravo").get("7"), null);
+	await subscribe(strapi, "alpha", 8, true);
+	await subscribe(strapi, "alpha", 9, true);
+	await subscribe(strapi, "alpha", 9, false);
+	strapi.db.query = () => ({ findOne: async ({ where }: any) => ({ ...where, email: where.id + "@example.test" }) });
+	strapi.service = () => ({ engine: { generateUserAbility: async (user: any) => ({ can: () => user.id !== 8 }) } });
+	const sent: string[] = [];
+	strapi.plugin = () => ({ service: () => ({ send: ({ to }: any) => sent.push(to) }) });
+	const run = (date: string) => deliverWeekly(strapi, "alpha", site, ctx, new Date(date));
+	await run("2099-01-05T07:00:00Z");
+	assert.deepEqual(sent, []);
+	await run("2099-01-05T08:00:00Z");
+	await run("2099-01-05T08:00:20Z");
+	assert.deepEqual(sent, ["7@example.test"]);
+	assert.equal(await subscriptions.get("8"), null);
+	http.request.body.input.action_id = "unsubscribe_weekly";
+	await handlers.action(http);
+	await run("2099-01-12T08:00:00Z");
+	assert.deepEqual(sent, ["7@example.test"]);
 });

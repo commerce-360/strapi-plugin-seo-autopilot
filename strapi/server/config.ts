@@ -91,6 +91,8 @@ export type Site = import("../../src/lib/worker").ProviderFeed & {
 	network?: boolean;
 	cron?: boolean;
 	useStrapiEmail?: boolean;
+	adminDigests?: boolean;
+	manualTreg?: boolean;
 };
 export type Config = {
 	sites: Record<string, Site>;
@@ -104,7 +106,7 @@ export const defaults: Config = { sites: {} };
 export function validate(config: Config) {
 	for (const [id, site] of Object.entries(config.sites)) {
 		if (!/^[a-z0-9][a-z0-9.-]{0,62}$/.test(id)) throw new Error("Invalid SEO site identifier");
-		for (const flag of [site.network, site.cron, site.useStrapiEmail, site.auditOnly]) {
+		for (const flag of [site.network, site.cron, site.useStrapiEmail, site.adminDigests, site.manualTreg, site.auditOnly]) {
 			if (flag !== undefined && typeof flag !== "boolean") throw new Error("Set site flags to true or false");
 		}
 		if (
@@ -113,6 +115,7 @@ export function validate(config: Config) {
 		) {
 			throw new Error("Using the Strapi mailer requires network access and a host-managed digestTo address");
 		}
+		if (site.adminDigests && (!site.network || !site.cron || typeof site.loadReports !== "function")) throw new Error("Weekly reports require a scheduled site with search reports");
 		if (site.auditOnly && (site.network || site.cron))
 			throw new Error("Audit-only sites require manual local runs");
 		if (site.loadInspections && typeof site.loadInspections !== "function")

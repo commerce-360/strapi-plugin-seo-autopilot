@@ -65,6 +65,7 @@ export function Settings() {
 									<>
 										{!editing && <WebsiteCard data={data} busy={busy} run={run} onEdit={() => setEditing(true)} />}
 										<IntegrationsCard data={data} onOpen={() => go("Integrations")} />
+										<WeeklyReport data={data} run={run} busy={busy} />
 										<TrackingCard data={data} onOpen={() => go("Tracking")} onSite={() => setEditing(true)} />
 										<AiCard data={data} onOpen={() => go("AI Settings")} />
 										<WebsiteProfile />
@@ -149,7 +150,27 @@ function WebsiteCard({ data: { values, numbersNextRun }, busy, run, onEdit }: { 
 	);
 }
 
-function IntegrationsCard({ data: { values, saved }, onOpen }: { data: Data; onOpen: () => void }) {
+function WeeklyReport({data,run,busy}:{data: Data;run: Run;busy:string}) {
+	if (data.weekly === undefined) return null;
+	if (!data.weekly) return <Note>Weekly report unavailable. Reload the workspace to try again.</Note>;
+	const {week,text} = data.weekly;
+	return <section className="sa-card" id="weekly-report">
+		<header><h2>Weekly digest</h2><span className="sa-muted">Week of {week}</span></header>
+		<details>
+			<summary style={{cursor:"pointer"}}>Read this week’s report</summary>
+			<p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",lineHeight:1.65}}>{text}</p>
+		</details>
+		<div className="flex flex-wrap items-center justify-between gap-3">
+			<Note>{data.subscribed ? "Weekly email on · Mondays at 08:00 UTC to your Strapi account." : "Email off · Subscribe to receive this site’s report at your Strapi account email on Mondays at 08:00 UTC."}</Note>
+			<Button type="button" variant="secondary" size="sm" disabled={!!busy}
+				onClick={()=>void run(data.subscribed ? "unsubscribe_weekly" : "subscribe_weekly")}>
+				{data.subscribed ? "Stop weekly email" : "Email me weekly"}
+			</Button>
+		</div>
+	</section>;
+}
+
+function IntegrationsCard({ data: { values, saved, weekly, subscribed, manualTreg }, onOpen }: { data: Data; onOpen: () => void }) {
 	const google = Boolean(values.ga4PropertyId && saved.gscServiceAccount);
 	const gaNote = values.analyticsDate ? "SEO worker · last report " + values.analyticsDate.slice(0,10) : ({
 	  "ambiguous":"Several web streams match. Confirm the site measurement ID.",
@@ -162,9 +183,11 @@ function IntegrationsCard({ data: { values, saved }, onOpen }: { data: Data; onO
 	const rows: [string, string, boolean][] = [
 		["Google Search Console", values.reportDate && !saved.gscServiceAccount ? "Search worker · report received " + values.reportDate.slice(0,10) : "Clicks, impressions, index status", Boolean(values.reportDate || (saved.gscServiceAccount && values.gscSiteUrl))],
 		["Google Analytics 4", google ? "Page views and live users" : gaNote, google || Boolean(values.analyticsDate)],
-		["Treg", "Keywords, competitors, AI answers", saved.tregToken],
+		["Treg", manualTreg ? "Manual research · Paid calls require an action in the workspace" : "Keywords, competitors, AI answers", saved.tregToken],
 		["PageSpeed / CrUX", values.speedWorkerDate && !saved.pagespeedKey ? "SEO worker · request a mobile check in Audit" : "Core Web Vitals", Boolean(values.speedWorkerDate || saved.pagespeedKey)],
-		[!mail && values.digestTransport ? "Weekly digest (Strapi)" : "Weekly digest (Mailflare)", digest && values.digestDay<0 ? "Connected · delivery paused" : "Optional email report", digest],
+		[weekly ? "Weekly digest (Strapi)" : !mail && values.digestTransport ? "Weekly digest (Strapi)" : "Weekly digest (Mailflare)",
+			weekly ? (subscribed ? "In Strapi · Weekly email on" : "In Strapi · Personal email off") : digest && values.digestDay<0 ? "Connected · delivery paused" : "Optional email report",
+			Boolean(weekly || digest)],
 	];
 	return (
 		<Card2 title="Integrations" note="Connect your data sources" action={<button type="button" className="sa-link" onClick={onOpen}>Manage all →</button>}>
@@ -178,6 +201,12 @@ function IntegrationsCard({ data: { values, saved }, onOpen }: { data: Data; onO
 					<span className="seo-line-value" style={{ display: "flex", alignItems: "center", gap: 8 }}>
 						<Pill tone={on ? "green" : "gray"}>{on ? "Connected" : "Not connected"}</Pill>
 						<Button size="sm" variant="secondary" onClick={()=>{
+							if (weekly && name.startsWith("Weekly digest")) {
+								document.querySelector<HTMLDetailsElement>("#weekly-report details")?.setAttribute("open", "");
+								document.getElementById("weekly-report")?.scrollIntoView({block:"center"});
+								document.querySelector<HTMLElement>("#weekly-report summary")?.focus();
+								return;
+							}
 							onOpen();
 							const section=name==="Treg"?"Treg":name.startsWith("Weekly digest")?"Digest":"Google";
 							requestAnimationFrame(()=>document.getElementById("provider-"+section)?.scrollIntoView({block:"start"}));
@@ -232,7 +261,7 @@ const CARD: Record<SectionTitle, [string, string]> = {
 	Site: ["Website settings", "What the plugin watches and where it writes"],
 	Treg: ["Treg", "Keyword, competitor and AI answer data"],
 	Google: ["Google", "Search Console, GA4 and PageSpeed"],
-	Digest: ["Weekly digest", "Optional email through your Mailflare"],
+	Digest: ["Weekly digest", "Additional email delivery through Mailflare"],
 	Budget: ["Tracking and limits", "Keyword limits and monthly spend caps"],
 	"AI Provider": ["AI provider", "The model that writes briefs and analyses"],
 	"Image generation": ["Image generation", "Generate images from placeholders in the draft editor"],
@@ -307,7 +336,7 @@ function Panel({ title, note, children }: { title: string; note: string; childre
 }
 
 /** Whether each section has what it needs. */
-export function readiness({ values, saved }: Data): Record<SectionTitle, boolean> {
+export function readiness({ values, saved, weekly }: Data): Record<SectionTitle, boolean> {
 	const endpoint = imageEndpoint(values.imageProvider, values.imageBaseUrl, values);
 	return {
 		Site: Boolean(values.targetDomain),
@@ -317,7 +346,7 @@ export function readiness({ values, saved }: Data): Record<SectionTitle, boolean
 			(saved.imageApiKey || (saved.llmApiKey && canReuseTextKey(values.imageProvider, endpoint, values)))),
 		Google: Boolean(values.reportDate || values.analyticsDate || values.speedWorkerDate || saved.pagespeedKey || (saved.gscServiceAccount && values.gscSiteUrl)),
 		Budget: values.budgetUsd > 0 || values.budgetTokens > 0,
-		Digest: Boolean(values.digestTo && (values.digestTransport || (values.mailflareUrl && saved.mailflareKey && values.mailflareFrom && values.mailflareMailboxId))) && values.digestDay >= 0,
+		Digest: !!weekly || Boolean(values.digestTo && (values.digestTransport || (values.mailflareUrl && saved.mailflareKey && values.mailflareFrom && values.mailflareMailboxId))) && values.digestDay >= 0,
 	};
 }
 
@@ -415,6 +444,7 @@ export function Sections({ data, ready, busy, run, active }: {
 			>
 				{(field, set) => (
 					<>
+						{data.manualTreg && <Note>Scheduled jobs cannot start paid Treg calls. Research you request uses your team’s balance.</Note>}
 						<Item help={HELP.tregToken}>
 							<Input className="w-full" label="Treg token (agent token or dashboard API key)" {...secret(saved.tregToken)} {...field("tregToken")} />
 						</Item>
@@ -624,6 +654,7 @@ export function Sections({ data, ready, busy, run, active }: {
 			>
 				{(field, set) => (
 					<>
+						{data.weekly && <Note>Personal weekly subscriptions are in Website → Weekly digest. Use Mailflare below only for separate delivery.</Note>}
 						<Item help={HELP.digestTo}>
 							<Input className="w-full" label="Recipient" type="email" {...field("digestTo")} />
 						</Item>

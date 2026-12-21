@@ -94,11 +94,14 @@ const providers = [
 	"https://commons.wikimedia.org",
 	"https://upload.wikimedia.org",
 ];
-export function httpFor(site: Site) {
+export function httpFor(site: Site, background = false) {
 	const allowed = new Set([...providers, ...(site.allowOrigins ?? [])]);
 	return {
 		async fetch(input: string, init: RequestInit = {}) {
 			const url = new URL(input);
+			if (background && site.manualTreg && url.origin === "https://treg.to") {
+				throw new Error("Start paid Treg research manually in this workspace.");
+			}
 			const publicSite = url.origin === site.origin && !init.method && !init.headers;
 			if (!site.network || url.username || url.password || !(publicSite || allowed.has(url.origin))) {
 				throw new Error("External requests require an enabled site and an approved HTTPS origin");
@@ -121,7 +124,7 @@ export function httpFor(site: Site) {
 	};
 }
 
-export function context(strapi: Core.Strapi, config: Config, siteId: string, cron?: object): PluginContext {
+export function context(strapi: Core.Strapi, config: Config, siteId: string, cron?: object, background = false): PluginContext {
 	const site = siteFor(config, siteId);
 	const db = strapi.db.connection;
 	const docs = documents(strapi, site);
@@ -181,7 +184,7 @@ export function context(strapi: Core.Strapi, config: Config, siteId: string, cro
 						},
 					}
 				: undefined,
-		http: site.network ? httpFor(site) : undefined,
+		http: site.network ? httpFor(site, background) : undefined,
 		email:
 			site.network && site.useStrapiEmail
 				? {
