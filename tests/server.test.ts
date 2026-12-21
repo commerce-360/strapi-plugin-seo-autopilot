@@ -494,3 +494,134 @@ test("audits enroll every page on a site larger than the former 200-page cap", a
 	const data: any = await view(ctx, { name: "performance" });
 	assert.equal(data.posts.length, 205);
 });
+
+test("worker reports drive native views and retain unsampled pages, scope and previous periods", async (t) => {
+	const { config, strapi } = await fixture(t);
+	const domain = "https://alpha.example",
+		url = domain + "/guides/a";
+	const row = { url, clicks: 12, impressions: 345, ctr: 12 / 345, position: 7 };
+	const previous = { ...row, clicks: 19 };
+	const observedAt = "2026-12-18T01:00:00.000Z";
+	const query = "example guide";
+	let available = true;
+	config.sites.alpha.loadReports = async () => [
+		{
+			engine: "Google Search Console",
+			observedAt,
+			availability: available ? "observed" : "unavailable",
+			start: "2026-11-18",
+			end: "2026-12-15",
+			...row,
+			pages: [row, { ...row, url: "https://bravo.example/guides/c" }],
+			queries: [{ ...row, query }],
+			previousPages: [previous],
+			previousQueries: [{ ...previous, query }],
+		},
+	];
+	config.sites.alpha.loadInspections = async () => ({
+		current: {
+			observedAt,
+			rows: [
+				{ url, verdict: "indexed" },
+				{ url: domain + "/guides/b", state: "unavailable" },
+			],
+		},
+	});
+	const ctx = context(strapi, config, "alpha");
+	assert.equal((await action(ctx, { action_id: "onpage_run" })).type, "success");
+	const sync = await action(ctx, { action_id: "sync_now" });
+	assert.match(sync.message, /Synced 1 pages and 1 queries/);
+	await action(ctx, { action_id: "inspect_batch" });
+	const pages: any = await view(ctx, { name: "sitePages" });
+	assert.equal(pages.pages.length, 2);
+	assert.equal(pages.pages[0].entry.id, "a");
+	assert.equal(pages.pages[0].prevClicks, 19);
+	assert.equal(pages.pages[1].measured, false);
+	assert.deepEqual(pages.indexed, { yes: 1, no: 0, pending: 1 });
+	const home: any = await view(ctx, { name: "home" });
+	assert.equal(home.topQueries[0].keyword, query);
+	assert.equal(home.gsc, true);
+	assert.equal(home.daily.length, 0);
+	const ranking: any = await view(ctx, { name: "rankings" });
+	assert.equal(ranking.rows[0].clicks, 12);
+	assert.equal(((await view(ctx, { name: "performance" })) as any).queries[0].prevClicks, 19);
+	assert.equal(
+		((await view(ctx, { name: "content" })) as any).items.find((r: any) => r.path === "/guides/a").clicks,
+		12,
+	);
+	available = false;
+	await action(ctx, { action_id: "sync_now" });
+	assert.equal(((await view(ctx, { name: "performance" })) as any).queries.length, 1);
+	assert.equal(((await view(context(strapi, config, "bravo"), { name: "home" })) as any).gsc, false);
+});
+
+test("Treg and AI stay required and each check uses its original service", async (t) => {
+	const { ctx } = await fixture(t);
+	const setup: any = await view(ctx, { name: "setup" });
+	const step = setup.steps.find((s: any) => s.id === "connect");
+	assert.equal(step.optional, false);
+	assert.equal(step.done, false);
+	assert.equal(
+		(await action(ctx, { action_id: "writer_start", values: { keyword: "example" } })).type,
+		"error",
+	);
+	const observed: string[] = [];
+	const fake = randomBytes(12).toString("hex");
+	Object.assign(ctx, {
+		http: {
+			fetch: async (url: string, init: RequestInit) => {
+				const host = new URL(url).hostname;
+				observed.push(host);
+				const headers = new Headers(init.headers);
+				if (host === "treg.to" && headers.get("X-Treg-Token") === fake)
+					return Response.json({ status_code: 20000, tasks: [] });
+				if (host === "api.openai.com" && headers.get("authorization") === "Bearer " + fake)
+					return Response.json({
+						choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ ok: true }) } }],
+					});
+				throw new Error("unexpected provider");
+			},
+		},
+	});
+	const saved = await action(ctx, {
+		action_id: "save_settings",
+		values: { llmProvider: "openai", llmApiKey: fake, tregToken: fake },
+	});
+	assert.equal(saved.type, "success");
+	const result = await action(ctx, { action_id: "check_setup" });
+	assert.equal(result.checks?.find((c) => c.name === "Treg")?.state, "ok");
+	assert.equal(result.checks?.find((c) => c.name === "AI Provider")?.state, "ok");
+	assert.deepEqual(observed.sort(), ["api.openai.com", "treg.to"]);
+	const after: any = await view(ctx, { name: "setup" });
+	assert.equal(after.steps.find((s: any) => s.id === "connect").done, true);
+	assert.equal(JSON.stringify(after).includes(fake), false);
+	assert.equal(
+		(await action(ctx, { action_id: "writer_start", values: { keyword: "example" } })).type,
+		"success",
+	);
+});
+
+test("live HTML and provider crawls are distinct and scoped to the selected domain", async (t) => {
+	const { ctx } = await fixture(t);
+	const seen: string[] = [];
+	Object.assign(ctx, {
+		http: {
+			fetch: async (url: string) => {
+				seen.push(url);
+				if (url.endsWith("/a")) return new Response("missing", { status: 404 });
+				return new Response(
+					'<title>Home</title><meta name="description" content="Guide"><link rel="canonical" href="/guides/b"><h1>Guide</h1><script type="application/ld+json">{}</script><a href="https://bravo.example/">Other</a>',
+					{ headers: { "Content-Type": "text/html" } },
+				);
+			},
+		},
+	});
+	assert.match((await action(ctx, { action_id: "crawl_run" })).message, /Treg/);
+	assert.equal(seen.length, 0);
+	const result = await action(ctx, { action_id: "published_html" });
+	assert.equal(result.type, "info", result.message);
+	assert.deepEqual(seen.sort(), ["https://alpha.example/guides/a", "https://alpha.example/guides/b"]);
+	const health: any = await view(ctx, { name: "health" });
+	assert.equal(health.summaries.crawl.score, 50);
+	assert.equal(health.summaries.crawl.counts.page_response, 1);
+});

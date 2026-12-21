@@ -12,7 +12,7 @@ import { refreshBacklinks } from "./services/backlinks";
 import { flagMention, refreshMentions, suggestReply } from "./services/mentions";
 import { competitorDomains, domainRanks } from "./services/treg";
 import { runDigest } from "./services/digest";
-import { crawlStep, inspectStep, runOnPage, speedStep } from "./services/health";
+import { checkSite, crawlStep, inspectStep, runOnPage, speedStep } from "./services/health";
 import { listCompetitors, refreshOverview, removeCompetitor, saveCompetitor } from "./services/insights";
 import { saveImageGenerationSettings } from "./services/image-generation";
 import { enqueue, runNextStep, startAudit } from "./services/jobs";
@@ -118,6 +118,11 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 		return found;
 	};
 
+	if (["writer_keyword","writer_start","audit"].includes(input.action_id)) {
+		const s=await loadSettings(ctx);
+		const missing=[!s.tregToken && "Treg",!s.llmApiKey && "AI provider"].filter(Boolean);
+		if(missing.length) return done("Connect "+missing.join(" and ")+" in Settings before starting this job.","error");
+	}
 	switch (input.action_id) {
 		case "save_settings": {
 			const keyRemoved = await saveSettings(ctx, values);
@@ -177,6 +182,8 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 		case "check_ranks":
 			return done(await checkRanks(ctx), "info");
 		case "inspect": {
+			const settings=await loadSettings(ctx);
+			if (!settings.gscServiceAccount && settings.reportDate) return done(await inspectStep(ctx,1),"info");
 			// Move it to the front of the queue and inspect now.
 			await db.tracked.put(value, { ...(await post()), inspectedAt: "" });
 			return done(await inspectStep(ctx, 1), "info");
@@ -197,6 +204,8 @@ async function handle(ctx: PluginContext, input: ActionInput): Promise<ActionRes
 
 		case "onpage_run":
 			return done(await runOnPage(ctx));
+		case "published_html":
+			return done(await checkSite(ctx),"info");
 		case "crawl_run":
 			return done(await crawlStep(ctx, true), "info");
 		case "speed_run":

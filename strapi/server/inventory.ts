@@ -3,6 +3,7 @@ import type { Core } from "@strapi/strapi";
 import type { Site } from "./config";
 
 type Inspection = {
+	inspectedAt?: string;
 	url: string;
 	coverage?: string;
 	state?: string;
@@ -52,7 +53,9 @@ export function compare(site: Site, current: Snapshot, previous?: Snapshot) {
 		const was = status(prior),
 			now = status(r);
 		const later =
-			!!r.lastCrawlTime && !!prior?.lastCrawlTime && Date.parse(r.lastCrawlTime) > Date.parse(prior.lastCrawlTime);
+			!!r.lastCrawlTime &&
+			!!prior?.lastCrawlTime &&
+			Date.parse(r.lastCrawlTime) > Date.parse(prior.lastCrawlTime);
 		const lost = was === "Indexed" && now !== "Indexed" && now !== "Unavailable";
 		const issue = lost
 			? "Lost indexing"
@@ -100,7 +103,8 @@ export type Report = ReturnType<typeof compare> & { note?: string };
 
 async function read(file: string): Promise<Snapshot> {
 	const info = await stat(file);
-	if (!info.isFile() || info.size > 32 * 1024 * 1024) throw new Error("Expected an inspection file up to 32 MB");
+	if (!info.isFile() || info.size > 32 * 1024 * 1024)
+		throw new Error("Expected an inspection file up to 32 MB");
 	return JSON.parse(await readFile(file, "utf8"));
 }
 export async function inventory(site: Site, strapi: Core.Strapi): Promise<Report | null> {

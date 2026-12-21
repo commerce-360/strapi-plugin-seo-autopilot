@@ -1,3 +1,4 @@
+import { MarketResearch } from "../../../strapi/admin/reports";
 import { cost, CostLabel } from "../billing";
 import { KeywordLabel } from "../keyword-status";
 import { Badge, Button, InputGroup, Select, Tabs } from "@cloudflare/kumo";
@@ -29,7 +30,7 @@ export function Competitors() {
 	const { data, error, busy, run } = useView("competitors");
 	return (
 		<Page data={data} error={error}>
-			{(data) => <Content data={data} busy={busy} run={run} />}
+			{(data) => <><MarketResearch pilot={data.pilot} view="competitors"/><Content data={data} busy={busy} run={run} /></>}
 		</Page>
 	);
 }

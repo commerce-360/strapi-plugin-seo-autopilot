@@ -127,6 +127,16 @@ export function context(strapi: Core.Strapi, config: Config, siteId: string, cro
 	const docs = documents(strapi, site);
 	return {
 		site: { url: site.origin },
+		...(site.loadReports && !site.auditOnly
+			? {
+					searchFeed: {
+						load: () => site.loadReports!(strapi, "sync"),
+						inspections: site.loadInspections
+							? async () => (await site.loadInspections!(strapi))?.current
+							: undefined,
+					},
+				}
+			: {}),
 		url: (path: string) => new URL(path, site.origin).href,
 		settings: settingsFor(db, siteId, config),
 		kv: collection(db, siteId, "kv"),

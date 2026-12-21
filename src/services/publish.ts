@@ -169,7 +169,7 @@ async function applyRefresh(ctx: PluginContext, post: AutoPost): Promise<string>
 /** Daily: read the results of posts that reached 28 or 56 days, queue refreshes, learn weights. */
 export async function outcomesStep(ctx: PluginContext): Promise<string> {
 	const [s, queue, posts] = await Promise.all([loadSettings(ctx), readQueue(ctx), readPosts(ctx)]);
-	if (!gscEnabled(s)) return "Connect Search Console to read results";
+	if (!gscEnabled(s) && !s.reportDate) return "Connect Search Console to read results";
 	const due = published(posts).filter((post) => dueCheck(post));
 	const { pages, tracked } = store(ctx);
 	let weak = 0;
@@ -178,6 +178,7 @@ export async function outcomesStep(ctx: PluginContext): Promise<string> {
 		const known = await tracked.get(keyOf(post));
 		const url = known?.url || (await ctx.content?.getPublicUrl?.(post.collection, post.entryId).catch(() => null)) || "";
 		const page = url ? await pages.get(pageId(pagePath(url))) : undefined;
+		if (s.reportDate && !gscEnabled(s) && !page) continue;
 		const match = page?.queries.find((q) => q.query.toLowerCase() === post.keyword.toLowerCase());
 		const check: OutcomeCheck = {
 			day,

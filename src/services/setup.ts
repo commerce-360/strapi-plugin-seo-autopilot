@@ -55,7 +55,7 @@ export async function setupSteps(ctx: PluginContext, state: SetupState): Promise
 	const passed = new Set(state.passed);
 	const done: Record<StepId, boolean> = {
 		connect: hasTregToken(s) && Boolean(s.llmApiKey),
-		google: gscEnabled(s),
+		google: gscEnabled(s) || Boolean(s.reportDate),
 		analyze: Boolean(profile),
 		// Several can be picked, so these count only once the user continues.
 		competitors: competitors.length > 0 && passed.has("competitors"),

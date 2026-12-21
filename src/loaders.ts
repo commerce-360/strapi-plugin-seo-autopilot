@@ -192,7 +192,7 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 		return {
 			lists: findOpportunities(data),
 			unscored: s.llmApiKey && profile ? new Set(external.map((k) => k.keyword.toLowerCase()).filter((k) => scores[k] === undefined)).size : 0,
-			gsc: gscEnabled(s),
+			gsc: gscEnabled(s) || Boolean(s.reportDate),
 			keywordsAt: refreshed?.domain === s.targetDomain ? refreshed.at : "",
 			auditAt: audit?.updatedAt ?? "",
 		};
@@ -201,9 +201,9 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 		const s = await loadSettings(ctx);
 		const db = store(ctx);
 		const [queries, pages, posts, research, lists, profile, refreshed, status, months, scores] = await Promise.all([
-			queryAll(db.queries),
-			queryAll(db.pages),
-			queryAll(db.tracked, { orderBy: { createdAt: "desc" } }, 300),
+			queryAll(db.queries, {}, 1000),
+			queryAll(db.pages, {}, 2000),
+			queryAll(db.tracked, { orderBy: { createdAt: "desc" } }, 20000),
 			db.research.query({ orderBy: { createdAt: "desc" }, limit: 10 }),
 			readLists(ctx),
 			getProfile(ctx),
@@ -227,7 +227,7 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 			}),
 		);
 		return {
-			gsc: gscEnabled(s),
+			gsc: gscEnabled(s) || Boolean(s.reportDate),
 			rows,
 			scores,
 			pages: totals.slice(0, 300),
@@ -310,9 +310,9 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 		const s = await loadSettings(ctx);
 		const [synced, pages, queries, posts, guidelines, status, daily, views, domain] = await Promise.all([
 			ctx.kv.get<{ at: string }>(GSC_KEY),
-			db.pages.query({ orderBy: { clicks: "desc" }, limit: 100 }),
-			queryAll(db.queries),
-			queryAll(db.tracked, { orderBy: { createdAt: "desc" } }, 300),
+			db.pages.query({ orderBy: { clicks: "desc" }, limit: 2000 }),
+			queryAll(db.queries, {}, 1000),
+			queryAll(db.tracked, { orderBy: { createdAt: "desc" } }, 20000),
 			db.guidelines.query({ orderBy: { createdAt: "desc" }, limit: 30 }),
 			tasks(ctx),
 			ctx.kv.get<DailyTotal[]>(DAILY_KEY),
@@ -321,8 +321,9 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 		]);
 		const all = queries.map((r) => r.data);
 		return {
-			gsc: gscEnabled(s),
+			gsc: gscEnabled(s) || Boolean(s.reportDate),
 			ga4: ga4Enabled(s),
+			worker: Boolean(s.reportDate && !gscEnabled(s)),
 			syncedAt: synced?.at ?? "",
 			// Numbers cached for another property are not shown.
 			views: ga4Enabled(s) && views?.property === s.ga4PropertyId ? views.daily : null,
@@ -330,7 +331,7 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 			bands: countBands(all.map((q) => q.position)),
 			domain,
 			pages: pages.items.map((r) => r.data),
-			queries: all.sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions).slice(0, 100),
+			queries: all.sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions),
 			posts: posts.filter((p) => p.data.entryId),
 			guidelines: guidelines.items,
 			tasks: status,
@@ -385,7 +386,7 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 			db.jobs.query({ orderBy: { createdAt: "desc" }, limit: 10 }),
 			currentSpend(ctx),
 			loadSettings(ctx),
-			queryAll(db.tracked, {}, 300),
+			queryAll(db.tracked, {}, 20000),
 			getProfile(ctx),
 			readQueue(ctx),
 			jobId ? db.jobs.get(jobId) : null,
@@ -417,7 +418,7 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 			health(ctx),
 			queryAll(db.issues, {}, 900),
 			tasks(ctx),
-			queryAll(db.tracked),
+			queryAll(db.tracked, {}, 20000),
 			ctx.kv.get<LinkNode[]>(LINKS_KEY),
 			loadSettings(ctx),
 			ctx.kv.get<HealthSummary & { domain?: string }>(healthKey("crawl")),

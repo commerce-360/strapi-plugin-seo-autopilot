@@ -49,6 +49,8 @@ const SETTINGS_KEYS = [
 /** Read current settings, including on installations with retired credentials. */
 export async function loadSettings(ctx: PluginContext): Promise<Settings> {
 	const stored = await readSettingsValues(ctx, SETTINGS_KEYS);
+	const report = (ctx as PluginContext & { searchFeed?: unknown }).searchFeed
+		? await ctx.kv.get<{source?: string; at: string}>("gsc:synced") : null;
 	const text = (key: string, fallback = "") => {
 		const value = stored.get(key);
 		return typeof value === "string" && value.trim() ? value.trim() : fallback;
@@ -63,6 +65,7 @@ export async function loadSettings(ctx: PluginContext): Promise<Settings> {
 	const amount = (key: string) => Math.max(0, Number(stored.get(key)) || 0);
 	const day = stored.get("digestDay");
 	return {
+		...(report?.source === "worker" ? {reportDate: report.at} : {}),
 		...readImageSettings(stored.get(IMAGE_GENERATION_KEY), { llmProvider: provider, llmBaseUrl }),
 		tregToken: text("tregToken"),
 		llmProvider: provider,

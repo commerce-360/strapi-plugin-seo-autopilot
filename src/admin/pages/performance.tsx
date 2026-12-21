@@ -1,4 +1,5 @@
 import {Reports} from "../../../strapi/admin/reports";
+import {googleReport} from "../../../strapi/admin/reports";
 import { cost, CostLabel } from "../billing";
 import { KeywordLabel } from "../keyword-status";
 import { Badge, Button, Tabs } from "@cloudflare/kumo";
@@ -217,6 +218,13 @@ function numberBoxes(data: Views["performance"], days: number, compare: boolean,
 				chart={trend("position")}
 			/>,
 		);
+	} else if (googleReport(data.reports)) {
+		const report = googleReport(data.reports)!;
+		const note = report.start+" – "+report.end;
+		if(report.clicks != null) add("clicks",<Stat label="Clicks" value={<Count value={report.clicks}/>} note={note}/>);
+		if(report.impressions != null) add("impressions",<Stat label="Impressions" value={<Count value={report.impressions}/>} note={note}/>);
+		if(report.ctr != null) add("ctr",<Stat label="CTR" value={percent(report.ctr)} note={note}/>);
+		if(report.position != null) add("position",<Stat label="Average position" value={position(report.position)} note={note}/>);
 	} else if (latest) {
 		add(
 			"traffic",
@@ -328,7 +336,7 @@ function Conversions({ data: { pages, ga4 }, columnControls }: Props) {
 	);
 }
 
-function IndexStatus({ data: { posts, gsc }, busy, run, columnControls }: Props) {
+function IndexStatus({ data: { posts, gsc, worker }, busy, run, columnControls }: Props) {
 	// Problems first, then not yet inspected.
 	const order = (post: TrackedPost) => (post.index ? (post.index.indexed ? 2 : 0) : 1);
 	const sorted = [...posts].sort((a, b) => order(a.data) - order(b.data));
@@ -346,14 +354,14 @@ function IndexStatus({ data: { posts, gsc }, busy, run, columnControls }: Props)
 							<TextLink href={contentHref(data.collection, data.entryId)}>{data.title}</TextLink>
 							{data.lastError && !data.index && <Note>{indexErrorMessage(data.lastError)}</Note>}
 						</Fragment>,
-						data.index ? <Badge variant={data.index.indexed ? "success" : "error"}>{data.index.coverage}</Badge> : "Not checked",
+						data.index ? <Badge variant={data.index.indexed ? "success" : "error"}>{data.index.coverage || (data.index.indexed ? "Indexed" : "Not indexed")}</Badge> : "Not checked",
 						!data.index?.googleCanonical ? "—" : pagePath(data.index.googleCanonical) === pagePath(data.url) ? "This page" : data.index.googleCanonical,
 						data.index?.lastCrawl ? day(data.index.lastCrawl) : "—",
-						<ActionButton id="inspect" value={id} busy={busy} run={run}>Inspect</ActionButton>,
+						<ActionButton id="inspect" value={id} busy={busy} run={run}>{worker ? "Reload report" : "Inspect"}</ActionButton>,
 					],
 				}))}
 			/>
-			<Note>Runs on publish and weekly, up to 50 URLs a day.</Note>
+			<Note>{worker ? "Reload uses the latest stored inspection. The search worker schedules new checks." : "Runs on publish and weekly, up to 50 URLs a day."}</Note>
 		</>
 	);
 }

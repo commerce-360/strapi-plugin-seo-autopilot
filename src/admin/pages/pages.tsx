@@ -1,4 +1,5 @@
 import {SearchRows} from "../../../strapi/admin/reports";
+import {googleReport,ReportTrend} from "../../../strapi/admin/reports";
 import { Button, DropdownMenu, Input, Select } from "@cloudflare/kumo";
 import { KeywordLabel } from "../keyword-status";
 import { ArrowSquareOutIcon, FileTextIcon, GlobeIcon, MagnifyingGlassIcon, SparkleIcon, TrendUpIcon } from "@phosphor-icons/react";
@@ -32,6 +33,7 @@ function Site({ data, busy, run }: SitePagesProps) {
 	const { days, compare } = useDash();
 	const [open, setOpen] = useState<PageRow | null>(null);
 	const win = windows(data.daily, days);
+	const report = googleReport(data.reports);
 	const now = totals(win.current);
 	const before = totals(win.previous);
 	const withCompare = compare && win.complete;
@@ -53,18 +55,18 @@ function Site({ data, busy, run }: SitePagesProps) {
 					tone="green"
 					icon={MagnifyingGlassIcon}
 					label="Total organic clicks"
-					value={hasSearch ? compact(now.clicks) : "—"}
+					value={hasSearch ? compact(now.clicks) : report?.clicks != null ? compact(report.clicks) : "—"}
 					delta={hasSearch && withCompare ? <Delta value={change(now.clicks, before.clicks)} /> : undefined}
-					note={`Last ${days} days`}
+					note={!hasSearch && report ? report.start+" – "+report.end : `Last ${days} days`}
 					chart={<Spark values={bucket(win.current.map((r) => r.clicks))} color={TONES.green} name="Clicks" />}
 				/>
 				<Kpi
 					tone="purple"
 					icon={TrendUpIcon}
 					label="Total impressions"
-					value={hasSearch ? compact(now.impressions) : "—"}
+					value={hasSearch ? compact(now.impressions) : report?.impressions != null ? compact(report.impressions) : "—"}
 					delta={hasSearch && withCompare ? <Delta value={change(now.impressions, before.impressions)} /> : undefined}
-					note={`Last ${days} days`}
+					note={!hasSearch && report ? report.start+" – "+report.end : `Last ${days} days`}
 					chart={<Spark values={bucket(win.current.map((r) => r.impressions))} color={TONES.purple} name="Impressions" />}
 				/>
 				<Kpi
@@ -105,7 +107,7 @@ function Trend({ data }: { data: Data }) {
 					<span className="sa-muted"><Source>GSC</Source> Measured per day{data.syncedAt && `, synced ${day(data.syncedAt)}`}.</span>
 				</>
 			) : (
-				<NoData>No Search Console data yet. Connect it in <PageLink page="settings">Settings</PageLink>.</NoData>
+				googleReport(data.reports) ? <ReportTrend report={googleReport(data.reports)!} days={days} metric={metric}/> : <NoData>No Search Console data yet. Connect it in <PageLink page="settings">Settings</PageLink>.</NoData>
 			)}
 		</Section>
 	);
@@ -141,7 +143,7 @@ function PageTable({ data, busy, run, onOpen }: PagePerformanceProps) {
 			}
 		>
 			<SelectTable
-				empty={data.pages.length ? "No page matches." : "No pages yet. Sync Search Console in Settings."}
+				empty={data.pages.length ? "No page matches." : "No published pages or search results for this website yet."}
 				columns={PAGE_COLUMNS}
 				columnControls={columnControls}
 				rows={shown.map((p) => ({
@@ -153,19 +155,19 @@ function PageTable({ data, busy, run, onOpen }: PagePerformanceProps) {
 							<button type="button" className="sa-link" onClick={() => onOpen(p)}>{p.title}</button>
 							<div className="sa-muted">{p.path}</div>
 						</div>,
-						compact(p.clicks),
-						compact(p.impressions),
-						percent(p.ctr),
-						position(p.position),
+						p.measured ? compact(p.clicks) : "—",
+						p.measured ? compact(p.impressions) : "—",
+						p.measured ? percent(p.ctr) : "—",
+						p.measured ? position(p.position) : "—",
 						p.keywords || "—",
 						p.aiCitations || "—",
-						healthy(p) ? <Pill tone="green">Healthy</Pill> : <Pill tone="orange">Needs attention</Pill>,
+						healthy(p) ? (p.index || p.measured ? <Pill tone="green">Healthy</Pill> : <Pill tone="gray">Unmeasured</Pill>) : <Pill tone="orange">Needs attention</Pill>,
 					],
 				}))}
 				actions={(keys) => <Note>{keys.length} selected. Open a page for its recommendations.</Note>}
 				size={20}
 			/>
-			<Note>Search Console, last 28 days against the 28 before. Status looks at audit errors, falling traffic and Google's index state.</Note>
+			<Note>Search Console compares two 28-day periods. A dash means no measurement was available. Status looks at audit errors, falling traffic and Google's index state.</Note>
 		</Section>
 	);
 }
@@ -187,10 +189,10 @@ function Detail({ page, onClose }: { page: PageRow; onClose: () => void }) {
 			</div>
 			<Facts
 				items={[
-					["Clicks", `${number(page.clicks)}${page.change !== null ? ` (${page.change > 0 ? "+" : ""}${page.change}%)` : ""}`],
-					["Impressions", number(page.impressions)],
-					["CTR", percent(page.ctr)],
-					["Avg. position", position(page.position)],
+					["Clicks", !page.measured ? "—" : `${number(page.clicks)}${page.change !== null ? ` (${page.change > 0 ? "+" : ""}${page.change}%)` : ""}`],
+					["Impressions", page.measured ? number(page.impressions) : "—"],
+					["CTR", page.measured ? percent(page.ctr) : "—"],
+					["Avg. position", page.measured ? position(page.position) : "—"],
 					["Indexing", page.index ? (page.index.indexed ? "Indexed" : page.index.coverage || "Not indexed") : "Not inspected"],
 					["Last crawl", page.index?.lastCrawl ? day(page.index.lastCrawl) : "—"],
 				]}

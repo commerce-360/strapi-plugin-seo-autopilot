@@ -20,7 +20,7 @@ npm pack
 Run the following in your Strapi application, adjusting the path to the archive. Keep the archive available to your CI build if you use a file dependency.
 
 ```sh
-npm install ../strapi-plugin-seo-autopilot/strapi-plugin-seo-autopilot-0.1.1.tgz
+npm install ../strapi-plugin-seo-autopilot/strapi-plugin-seo-autopilot-0.3.0.tgz
 ```
 
 Merge the plugin entry into your existing `config/plugins.ts`. Replace the UID and field names with those from your collection type.
@@ -101,7 +101,7 @@ Each file may contain up to 20,000 unique URLs and 32 MiB. Supply canonical URLs
 
 ## Optional connections and automation
 
-- Set `network: true` for a site to enable outbound requests. Google Search Console and GA4 use a service account with read access to the relevant properties. CrUX and PageSpeed use an API key. Treg, AI providers and mail services are optional and may incur charges. Review provider settings and budgets before enabling schedules.
+- Set `network: true` for a site to enable outbound requests. Google Search Console and GA4 use a service account with read access to the relevant properties. CrUX and PageSpeed use an API key. Full setup requires Treg and an AI provider. Provider requests may incur charges. Review provider settings and budgets before enabling schedules.
 - Set `SEO_AUTOPILOT_KEY` to a stable, randomly generated 32-byte key encoded as 64 hexadecimal characters before saving provider secrets. Keep it in your server secret store and back it up separately. The plugin encrypts saved secret settings with AES-256-GCM. Replacing the key without migrating existing values makes those values unreadable.
 - You can supply server-managed settings under each site's `settings` object, for example `gscSiteUrl`, `gscServiceAccount` (a JSON string) and `ga4PropertyId`. Read sensitive values from the server environment. Only configure trusted HTTPS providers. Custom provider origins must be explicitly added to `allowOrigins` without paths or trailing slashes. Redirects are refused.
 - For weekly reports through the Strapi email provider, set `useStrapiEmail: true`, `network: true` and a server-managed `settings.digestTo` address. Configure and test the Strapi email provider first. Mailflare can also be configured and takes precedence.
@@ -116,3 +116,11 @@ The Strapi adapter lives in [strapi/](strapi), the original services and React p
 Set discover(strapi) to return a server-side map of website IDs to site configurations during startup and when the selector loads. Use identifySite(strapi, uid, documentId) to scope editor and tracking events. A site can supply loadReports(strapi, view) for measured search totals and page or query tables. Use defaults for editable initial settings and settings for enforced values. Connected sites open on Overview and retain Setup in the header. The selected site controls credentials, stored results and schedules.
 
 See [UPSTREAM.md](UPSTREAM.md) for the original project's background and screenshots. Follow this README for Strapi installation. The upstream [MIT license](LICENSE) and attribution are preserved.
+
+## Search data and provider connections
+
+Each workspace can supply a server-side loadReports adapter for its verified domain. Return Google Search Console and Bing reports with the fields in ReportSummary in strapi/server/config.ts. For the sync view include current and previous page and query rows. Add loadInspections for index status and loadKeywords for monitored search terms, competitors and opportunities. Keep all three callbacks scoped to the selected domain.
+
+When a direct Google service account is absent, the plugin imports the latest worker report and sampled inspections on workspace access. The Pages view also includes published content without traffic. The original engine rows remain available under Search engine reports by URL. Rolling snapshots stay separate from daily Google data.
+
+Use Settings to test Treg and AI connections. Hosts can pin provider settings per site using settings and approve custom HTTPS destinations with allowOrigins. Keep keys on the server. **Crawl with Treg** runs the provider crawl. **Check live pages** reads up to twelve published URLs per click from the selected origin. Opening the workspace only reads local content and the host's saved reports.

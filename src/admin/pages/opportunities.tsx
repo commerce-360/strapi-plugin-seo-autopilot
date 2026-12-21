@@ -1,3 +1,4 @@
+import { MarketResearch } from "../../../strapi/admin/reports";
 import { cost, CostLabel } from "../billing";
 import { KeywordLabel } from "../keyword-status";
 import { Badge, Button } from "@cloudflare/kumo";
@@ -28,7 +29,8 @@ export function Opportunities() {
 		>
 			{(data) => (
 				<>
-					{(Object.keys(GROUPS) as Group[]).map((group) => (
+					<MarketResearch pilot={data.pilot} view="opportunities"/>
+{(Object.keys(GROUPS) as Group[]).map((group) => (
 						<Card key={group} title={GROUPS[group]}>
 							{data.lists
 								.filter((list) => RULES[list.rule].group === group)

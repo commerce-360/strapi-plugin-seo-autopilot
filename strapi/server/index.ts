@@ -2,6 +2,9 @@ import type { Core } from "@strapi/strapi";
 import { action, view } from "../../src/api";
 import { editorPanel } from "../../src/ui/editor-panel";
 import { postChecklist } from "../../src/ui/post-checklist";
+import { runOnPage, healthKey } from "../../src/services/health";
+import { gscEnabled } from "../../src/services/google";
+import { syncWorker, syncWorkerInspections } from "../../src/services/sync";
 import { register } from "../../src/services/register";
 import { loadSettings } from "../../src/lib/settings";
 import { store } from "../../src/lib/store";
@@ -46,6 +49,41 @@ const routes = ["editor", "sites", "view", "action", "inventory", "checklist", "
 		},
 	}),
 );
+
+// Populate the stores used by research, suggestions, the writer and the
+// scheduler. Workspace visits require no outbound requests or paid services.
+const loadingSites = new Map<string, Promise<void>>();
+async function prepare(id: string, ctx: ReturnType<typeof context>) {
+	const pending = loadingSites.get(id);
+	if (pending) return pending;
+	const task = (async () => {
+		const settings = await loadSettings(ctx);
+		const direct = gscEnabled(settings);
+		if (!direct) await syncWorker(ctx, settings.gscSiteUrl);
+		const version = await ctx.kv.getVersioned("strapi:changed");
+		if (version?.value || !(await ctx.kv.get(healthKey("onpage")))) {
+			await runOnPage(ctx, true);
+			if (version) await ctx.kv.compareAndSet("strapi:changed", version.revision, false);
+		}
+		if (!direct) await syncWorkerInspections(ctx);
+	})().finally(() => loadingSites.delete(id));
+	loadingSites.set(id, task);
+	return task;
+}
+const workspaceViews = new Set([
+	"home",
+	"rankings",
+	"sitePages",
+	"content",
+	"performance",
+	"health",
+	"opportunities",
+	"keywords",
+	"setup",
+	"settings",
+	"writer",
+	"dashboard",
+]);
 
 function controllers({ strapi }: Host) {
 	const config = configFor(strapi);
@@ -126,12 +164,47 @@ function controllers({ strapi }: Host) {
 					let data;
 					switch (path) {
 						case "/view":
+							if (site.loadReports && !site.auditOnly && workspaceViews.has(input.name)) {
+								try {
+									await prepare(id, ctx);
+								} catch {
+									strapi.log.warn("[seo-autopilot] Workspace refresh failed. Showing the saved data.");
+								}
+							}
 							data = await view(ctx, input);
+							if (site.loadKeywords && ["rankings", "competitors", "opportunities"].includes(input.name))
+								data = { ...data, pilot: await site.loadKeywords() };
+							if (input.name === "settings")
+								data = {
+									...data,
+									managed: Object.keys(site.settings ?? {}),
+									providerConfigError: !!site.providerConfigError,
+								};
 							if (site.loadReports && ["home", "performance", "sitePages", "rankings"].includes(input.name))
 								data = { ...data, reports: await site.loadReports(strapi, input.name) };
 							break;
 						case "/action":
+							if (input.action_id === "save_settings" && site.settings && input.values) {
+								const locked = Object.keys(site.settings).filter((key) => {
+									const next = input.values[key];
+									return next != null && next !== "" && next !== site.settings?.[key];
+								});
+								if (locked.length) {
+									data = {
+										type: "error",
+										message:
+											"These settings are managed by the host. Leave them unchanged to save other settings. " +
+											locked.join(", "),
+									};
+									break;
+								}
+								input.values = Object.fromEntries(
+									Object.entries(input.values).filter(([key]) => !Object.hasOwn(site.settings!, key)),
+								);
+							}
 							data = await action(ctx, input);
+							if (input.action_id === "save_settings" && input.values?.trackedCollections && site.loadReports)
+								await ctx.kv.set("strapi:changed", true);
 							break;
 						case "/inventory":
 							data = await inventory(site, strapi);
@@ -243,6 +316,14 @@ export default {
 					for (const [alias, m] of Object.entries(site.collections)) {
 						if (uid !== m.uid) continue;
 						const ctx = context(strapi, config, siteId, schedules?.forSite(siteId));
+						if (
+							site.loadReports &&
+							(params.action === "publish" ||
+								params.action === "unpublish" ||
+								params.action === "delete" ||
+								(result as any)?.publishedAt)
+						)
+							await ctx.kv.set("strapi:changed", true);
 						const entries = (result as any)?.entries ?? [result];
 						for (const entry of entries) {
 							const locale = entry?.locale ?? (params.params as any)?.locale;
