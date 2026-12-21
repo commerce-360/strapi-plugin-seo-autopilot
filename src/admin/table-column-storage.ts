@@ -1,5 +1,5 @@
 export function columnStorageKey(columns: string[]): string {
-	const page = typeof window === "undefined" ? "" : window.location.pathname;
+	const page = typeof window === "undefined" ? "" : window.location.pathname+":"+new URLSearchParams(window.location.search).get("site");
 	return `seo-autopilot:table-columns:${page}:${JSON.stringify([...columns].sort())}`;
 }
 

@@ -8,7 +8,7 @@ export interface Box {
 	wide?: boolean;
 }
 
-const KEY = "seo-autopilot:boxes";
+const KEY = "seo-autopilot:boxes" + ":" + (new URLSearchParams(globalThis.location?.search).get("site")??"all");
 
 function load(): string[] {
 	try {

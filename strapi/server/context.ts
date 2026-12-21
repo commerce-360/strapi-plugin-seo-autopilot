@@ -5,6 +5,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { Core } from "@strapi/strapi";
 import type { PluginContext } from "emdash";
 import type { Knex } from "knex";
+import { providers as credentials, groups, type Provider } from "../connections";
 import { SETTINGS_SCHEMA } from "../../src/manifest";
 import { collection, storage } from "./store";
 import { documents } from "./content";
@@ -14,6 +15,83 @@ function encryptionKey(key?: string) {
 	if (!key || !/^[a-fA-F0-9]{64}$/.test(key))
 		throw new Error("Configure a 32-byte hex encryption key before saving credentials.");
 	return Buffer.from(key, "hex");
+}
+
+// References point at one encrypted site setting. Never duplicate secrets in the registry.
+type Ref = { id: string; origin: string; document?: string };
+type Link = { from: Ref; to: Ref[] };
+function ref(id: string, site: Site): Ref {
+	return { id, origin: site.origin, document: site.websiteId };
+}
+function same(target: Ref, config: Config, id: string) {
+	const site = config.sites[id];
+	return target.id === id && !!site && target.origin === site.origin && target.document === site.websiteId;
+}
+const registry = (db: Knex) => collection(db, "@portfolio", "connections");
+function eligible(site: Site, p: Provider) {
+	return site.network && !site.auditOnly && !credentials[p].keys.some((k) => Object.hasOwn(site.settings ?? {}, k));
+}
+function approved(site: Site, p: Provider, values: Record<string, unknown>) {
+	if (!eligible(site, p) || !values[credentials[p].keys[0]]) return false;
+	if (p === "writing") return ["anthropic", "openai", "openrouter"].includes(String(values.llmProvider));
+	if (p === "mail") {
+		try {
+			const url = new URL(String(values.mailflareUrl));
+			return (
+				url.protocol === "https:" &&
+				site.allowOrigins?.includes(url.origin) &&
+				!!values.mailflareMailboxId &&
+				!!values.mailflareFrom
+			);
+		} catch {
+			return false;
+		}
+	}
+	return true;
+}
+export async function linksFor(db: Knex, config: Config, id: string) {
+	const links: Partial<Record<Provider, string>> = {};
+	const { items } = await registry(db).query();
+	for (const item of items) {
+		const p = item.id as Provider;
+		const link = item.data as Link;
+		if (
+			groups.includes(p) &&
+			eligible(siteFor(config, id), p) &&
+			link.to.some((target) => same(target, config, id))
+		)
+			links[p] = link.from.id;
+	}
+	return links;
+}
+export async function linkProvider(db: Knex, config: Config, ids: string[], p: Provider, source: string | null) {
+	if (!groups.includes(p) || !ids.length) throw new Error("Invalid connection");
+	const bindings = registry(db);
+	const before = await bindings.getVersioned(p);
+	const current = before?.value as Link | undefined;
+	const kept = (current?.to ?? []).filter((r) => !ids.includes(r.id) && same(r, config, r.id));
+	let next = current;
+	if (source !== null) {
+		const site = siteFor(config, source);
+		if (ids.includes(source) || !eligible(site, p))
+			throw new Error("Choose a separate website with its own connection");
+		if (kept.length && current && !same(current.from, config, source))
+			throw new Error("Include all existing links to change the shared source");
+		const raw = await settingsFor(db, source, config).local();
+		if (!approved(site, p, raw)) throw new Error("Set up the provider at the source first");
+		for (const id of ids) {
+			const target = siteFor(config, id);
+			if (!approved(target, p, raw)) throw new Error("Incompatible target");
+			if (p === "mail") {
+				const local = await settingsFor(db, id, config).local();
+				if (local.digestTo && Number(local.digestDay) >= 0)
+					throw new Error("Pause scheduled email before linking Mailflare");
+			}
+		}
+		next = { from: ref(source, site), to: [...kept, ...ids.map((id) => ref(id, config.sites[id]))] };
+	} else if (current) next = { from: current.from, to: kept };
+	if (next && !(await bindings.compareAndSet(p, before?.revision ?? null, next)).applied)
+		throw new Error("Connections changed. Reload before trying again");
 }
 
 export function settingsFor(db: Knex, id: string, config: Config) {
@@ -39,15 +117,31 @@ export function settingsFor(db: Knex, id: string, config: Config) {
 			Buffer.concat([decipher.update(Buffer.from(value.data, "base64")), decipher.final()]).toString(),
 		);
 	}
-	async function list() {
+	async function local(): Promise<Record<string, unknown>> {
 		const { items } = await store.query();
 		const saved = Object.fromEntries(items.map((r) => [r.id, decrypt(r.id, r.data)]));
-		return Object.entries({ ...defaults, ...saved, ...site.settings }).map(([key, value]) => ({
+		return { ...defaults, ...saved, ...site.settings };
+	}
+	async function list() {
+		const values = await local();
+		const { items } = await registry(db).query();
+		for (const item of items) {
+			const p = item.id as Provider;
+			const link = item.data as Link;
+			if (!groups.includes(p) || !eligible(site, p) || !link.to.some((r) => same(r, config, id))) continue;
+			// Never follow chains, remapped domains, custom endpoints or host credentials.
+			const src = link.from.id;
+			const raw = same(link.from, config, src) ? await settingsFor(db, src, config).local() : {};
+			const ready = approved(site, p, raw) && approved(config.sites[src], p, raw);
+			for (const key of credentials[p].keys) values[key] = ready ? (raw[key] ?? "") : "";
+		}
+		return Object.entries(values).map(([key, value]) => ({
 			key,
 			value,
 		}));
 	}
 	return {
+		local,
 		list,
 		async get(key: string) {
 			return (await list()).find((item) => item.key === key)?.value;
@@ -63,8 +157,7 @@ export function settingsFor(db: Knex, id: string, config: Config) {
 					.split(",")
 					.map((v) => v.trim())
 					.filter(Boolean);
-				if (aliases.some((alias) => !keys.includes(alias)))
-					throw new Error("Choose configured collections only");
+				if (aliases.some((alias) => !keys.includes(alias))) throw new Error("Choose configured collections only");
 			}
 			if (!secret(key)) return store.set(key, value);
 			const iv = randomBytes(12);
@@ -124,7 +217,13 @@ export function httpFor(site: Site, background = false) {
 	};
 }
 
-export function context(strapi: Core.Strapi, config: Config, siteId: string, cron?: object, background = false): PluginContext {
+export function context(
+	strapi: Core.Strapi,
+	config: Config,
+	siteId: string,
+	cron?: object,
+	background = false,
+): PluginContext {
 	const site = siteFor(config, siteId);
 	const db = strapi.db.connection;
 	const docs = documents(strapi, site);
@@ -189,10 +288,7 @@ export function context(strapi: Core.Strapi, config: Config, siteId: string, cro
 			site.network && site.useStrapiEmail
 				? {
 						async send({ subject, text }: { subject: string; text: string }) {
-							await strapi
-								.plugin("email")
-								.service("email")
-								.send({ to: site.settings!.digestTo, subject, text });
+							await strapi.plugin("email").service("email").send({ to: site.settings!.digestTo, subject, text });
 						},
 					}
 				: undefined,

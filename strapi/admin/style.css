@@ -173,3 +173,65 @@
 		max-width: 100%;
 	}
 }
+
+/* Portfolio lives in the same theme and scroll container as the individual workspaces. */
+.sap-strip .sap-home { font-weight: 650; color: inherit; font-size: 16px; padding-inline: 0; }
+.pf {
+  --line: var(--color-kumo-line);
+  --muted: var(--text-color-kumo-subtle);
+  --link: var(--text-color-kumo-link);
+  --card: var(--color-kumo-base);
+  min-height:0; overflow:auto; font-size:14px; font-variant-numeric: tabular-nums;
+}
+.pf-wrap {max-width: 1620px; margin:0 auto; padding:clamp(14px,2.2vw,38px); display:grid; grid-template-columns:minmax(0,1fr); gap:18px;}
+.pf h1, .pf h2 {font-weight:600; font-size:27px; letter-spacing:-.035em; line-height:1.25; margin-bottom:5px;}
+.pf h2 {font-size:21px}
+.pf h3,.pf strong,.pf th,.pf summary {font-weight:600}
+.pf-head,.pf-tools,.pf-line,.pf-idea {display:flex; align-items:center; gap:10px; flex-wrap:wrap;}
+.pf-head,.pf-idea {justify-content:space-between}
+.pf p,.pf small,.pf-muted,.pf-head span{font-size:13px; color:var(--muted);line-height:1.55}
+.pf small {display:block; font-size:12px; font-weight:400; margin-top:4px;}
+.pf button,.pf select,.pf input[type=search] {background:var(--card); color:inherit; min-height:36px; padding:7px 12px; font-size:13px; border:1px solid var(--line); border-radius:8px; max-width:100%}
+.pf select {appearance:auto}
+.pf input[type=search] {width:min(320px,100%);margin-right:auto}
+.pf input[type=checkbox] {width:16px;height:16px;cursor:pointer;vertical-align:middle;accent-color:var(--link);appearance:auto}
+.pf button, .pf summary, .pf select {cursor:pointer}
+.pf :disabled{cursor:default; opacity:.55}
+.pf nav {display:flex; gap:18px; overflow:auto; border-bottom:1px solid var(--line)}
+.pf nav button, .pf th button {background:none; padding:9px 0; border:0; font-weight:550; border-radius:0; white-space:nowrap; color:var(--muted)}
+.pf nav button {font-size:14px; border-bottom:2px solid transparent}
+.pf nav button[aria-pressed=true] {color:var(--link);border-color:currentColor}
+.pf a,.pf .pf-tools button[aria-pressed=true], .pf :is(button,select):enabled:hover {color:var(--link)}
+.pf a:hover {text-decoration:underline}
+.pf .pf-primary {color:var(--link);border-color:currentColor;font-weight:600;background:var(--color-kumo-tint)}
+.pf-stats {display:grid;grid-template-columns: repeat(auto-fit,minmax(min(214px,100%),1fr));gap:12px}
+.pf-stats>div,.pf-table,.pf-actions,.pf-idea,.pf-report {border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.pf-stats>div,.pf-actions,.pf-idea,.pf-report {padding:16px 18px}
+.pf-stats strong {font-size:clamp(21px,2vw,30px); display:block; letter-spacing:-.04em;line-height:1.3;margin:6px 0}
+.pf-stats span {font-size:13px;font-weight:550}
+.pf-actions,.pf-confirm {display:grid;gap:10px}
+.pf-confirm {border-top:1px solid var(--line);padding-top:12px}
+.pf-table {overflow:auto;max-height:75vh}
+.pf-table table {width:100%; font-size:13px; border-collapse:separate; border-spacing:0;}
+.pf-table :is(td,th) {text-align:right;padding:12px 14px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
+.pf-table thead th {padding-block:4px; height:45px;position:sticky;top:0;background:var(--card);z-index:1}
+.pf-table tr:last-child td,.pf-table tbody tr:last-child th {border-bottom:0}
+.pf-table tr:hover {background:color-mix(in srgb,var(--link) 4%,transparent)}
+.pf-table th:nth-child(2) {text-align:left}
+.pf-table th:first-child {width:32px;padding-right:0}
+.pf-on {color:var(--text-color-kumo-success,var(--link))}
+.pf-idea>div {flex:1;min-width:min(300px,100%);overflow-wrap:anywhere}
+.pf-idea h3 {margin-block:4px}
+.pf-idea strong {font-size:13px}
+.pf-report {margin-top:10px}
+.pf-report p {white-space:pre-wrap; overflow-wrap:anywhere; margin-top:14px; color:inherit; max-width:96ch}
+@media (max-width:700px) {
+ .pf nav {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 8px}
+ .pf nav button {text-align:left}
+ .pf-stats {grid-template-columns: repeat(2,minmax(0,1fr))}
+ .pf-stats>div {padding:12px}
+ .pf-stats strong {font-size:19px}
+ .pf-head h1 {font-size:24px}
+ .pf-tools input[type=search] {width:100%}
+ .pf-wrap {gap:12px}
+}

@@ -55,7 +55,8 @@ export function Settings() {
 				<div className="seo-settings-content">
 					{error && <Banner variant="error">{error}</Banner>}
 				{data?.providerConfigError && <Banner variant="error">The provider configuration for this domain is invalid. Check SEO_AUTOPILOT_PROVIDERS in the CMS runtime.</Banner>}
-				{!!data?.managed?.length && <Note>Managed by the CMS for this website · {data.managed.join(", ")}</Note>}
+				{data?.links && Object.keys(data.links).length>0 && <Note>Shared connections · {Object.entries(data.links).map(([name,source])=>name+" from "+source).join(", ")}. Manage overrides in All websites → Integrations.</Note>}
+					{!!data?.managed?.length && <Note>Managed by the CMS for this website · {data.managed.join(", ")}</Note>}
 					{!data && !error && <Loader aria-label="Loading" />}
 					{data && ready && (
 						<>

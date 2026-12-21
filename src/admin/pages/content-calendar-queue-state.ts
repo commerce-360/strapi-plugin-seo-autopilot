@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { QueueDrawerMode } from "./content-calendar-types";
 
-const KEY = "seo-autopilot:calendar-writing-queue-open";
+const KEY = "seo-autopilot:calendar-writing-queue-open" + ":" + (new URLSearchParams(globalThis.location?.search).get("site")??"all");
 const TOGGLE_MODE: Record<QueueDrawerMode, QueueDrawerMode> = {
 	closed: "overlay",
 	overlay: "closed",
