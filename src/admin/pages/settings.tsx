@@ -54,6 +54,8 @@ export function Settings() {
 				<div className="seo-scroll seo-settings-scroll">
 				<div className="seo-settings-content">
 					{error && <Banner variant="error">{error}</Banner>}
+				{data?.providerConfigError && <Banner variant="error">The provider configuration for this domain is invalid. Check SEO_AUTOPILOT_PROVIDERS in the CMS runtime.</Banner>}
+				{!!data?.managed?.length && <Note>Managed by the CMS for this website · {data.managed.join(", ")}</Note>}
 					{!data && !error && <Loader aria-label="Loading" />}
 					{data && ready && (
 						<>
@@ -149,7 +151,7 @@ function WebsiteCard({ data: { values, numbersNextRun }, busy, run, onEdit }: { 
 
 function IntegrationsCard({ data: { values, saved }, onOpen }: { data: Data; onOpen: () => void }) {
 	const rows: [string, string, boolean][] = [
-		["Google Search Console", "Clicks, impressions, index status", saved.gscServiceAccount && Boolean(values.gscSiteUrl)],
+		["Google Search Console", values.reportDate && !saved.gscServiceAccount ? "Search worker · report received " + values.reportDate.slice(0,10) : "Clicks, impressions, index status", Boolean(values.reportDate || (saved.gscServiceAccount && values.gscSiteUrl))],
 		["Google Analytics 4", "Page views and live users", saved.gscServiceAccount && Boolean(values.ga4PropertyId)],
 		["Treg", "Keywords, competitors, AI answers", saved.tregToken],
 		["PageSpeed / CrUX", "Core Web Vitals", saved.pagespeedKey],
@@ -297,10 +299,10 @@ export function readiness({ values, saved }: Data): Record<SectionTitle, boolean
 	return {
 		Site: Boolean(values.targetDomain),
 		Treg: saved.tregToken,
-		"AI Provider": saved.llmApiKey && Boolean(values.llmBaseUrl && values.llmModel),
+		"AI Provider": saved.llmApiKey && Boolean(values.llmBaseUrl && (values.llmModel || PROVIDERS[values.llmProvider]?.model)),
 		"Image generation": values.imageProvider === "off" || Boolean(endpoint && values.imageModel &&
 			(saved.imageApiKey || (saved.llmApiKey && canReuseTextKey(values.imageProvider, endpoint, values)))),
-		Google: saved.gscServiceAccount && Boolean(values.gscSiteUrl),
+		Google: Boolean(values.reportDate || (saved.gscServiceAccount && values.gscSiteUrl)),
 		Budget: values.budgetUsd > 0 || values.budgetTokens > 0,
 		Digest: Boolean(values.digestTo && values.mailflareUrl) && saved.mailflareKey && values.digestDay >= 0,
 	};
@@ -540,6 +542,7 @@ export function Sections({ data, ready, busy, run, active }: {
 			>
 				{(field) => (
 					<>
+						{values.reportDate && !saved.gscServiceAccount && <Note>Google reports and sampled inspections already sync through the search worker. A service account enables direct Google API requests and daily charts.</Note>}
 						<Item help={HELP.gscServiceAccount}>
 							<Input className="w-full" label="Service account JSON" {...secret(saved.gscServiceAccount)} {...field("gscServiceAccount")} />
 						</Item>
@@ -767,7 +770,7 @@ function Section({ title, note, ready, initial, checkable, action, busy, run, ac
 		setSaving(true);
 		setChecks([]);
 		const result = await run(saveAction, { values: { ...initial, ...edits } });
-		if (saveAction === "save_settings" || result?.type === "success") setEdits({});
+		if (result && result.type !== "error") setEdits({});
 		setSaving(false);
 	};
 	if (active !== title && active !== TAB_OF[title]) return null;
@@ -811,7 +814,7 @@ function Section({ title, note, ready, initial, checkable, action, busy, run, ac
 	if (!icon) return form;
 	const status = ready ? "configured" : "missing";
 	return (
-		<SettingsIntegration name={name} description={description} icon={icon} requiredStatus={title === "Treg" ? status : undefined}>
+		<SettingsIntegration name={name} description={description} icon={icon} requiredStatus={status}>
 			{form}
 		</SettingsIntegration>
 	);

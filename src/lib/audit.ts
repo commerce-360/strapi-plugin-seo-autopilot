@@ -12,7 +12,7 @@ export const AUDIT_CATEGORIES: { key: AuditCategory; label: string }[] = [
 ];
 
 const ISSUE_CATEGORY: Record<string, AuditCategory> = {
-	title_missing: "onpage", title_long: "onpage", description_missing: "onpage",
+	page_response: "technical", no_h1_tag: "onpage", title_missing: "onpage", title_long: "onpage", description_missing: "onpage",
 	description_length: "onpage", duplicate_title: "onpage", keyword_title: "onpage",
 	keyword_h1: "onpage", keyword_intro: "content", thin_content: "content",
 	no_subheadings: "content", image_alt: "content", duplicate_content: "content",

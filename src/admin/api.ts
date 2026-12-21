@@ -106,6 +106,7 @@ export function useView<K extends ViewName>(name: K, pollMs = 0) {
 		try {
 			const result = await post<ActionResult>("action", { action_id, ...options });
 			toasts.add({ title: result.message, variant: result.type === "error" ? "error" : "default" });
+			if (result.type === "error") return result;
 			if (action_id === "save_settings") window.dispatchEvent(new Event(SETTINGS_SAVED));
 			if (action_id === "numbers_run") window.dispatchEvent(new Event(ACTIVITY_CHANGED));
 			if (action_id.startsWith("mention")) window.dispatchEvent(new Event(NAV_CHANGED));

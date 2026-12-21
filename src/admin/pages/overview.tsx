@@ -1,4 +1,5 @@
 import {Reports} from "../../../strapi/admin/reports";
+import {googleReport,ReportTrend} from "../../../strapi/admin/reports";
 import { ChartLineUpIcon, ChatsIcon, LightbulbIcon, MagnifyingGlassIcon, SparkleIcon, TrendUpIcon, TrophyIcon, WarningIcon } from "@phosphor-icons/react";
 import { compact, day, number, percent } from "../../lib/format";
 import { bucket, change, periodStart, totals, windows } from "../../lib/dash";
@@ -31,6 +32,7 @@ function monthly(history: HistoryRow[]): HistoryRow[] {
 function Home({ data, busy, run }: { data: Data; busy: string; run: Run }) {
 	const { days, compare } = useDash();
 	const win = windows(data.daily, days);
+	const report = googleReport(data.reports);
 	const now = totals(win.current);
 	const before = totals(win.previous);
 	const canCompare = compare && win.complete;
@@ -56,9 +58,9 @@ function Home({ data, busy, run }: { data: Data; busy: string; run: Run }) {
 					{...kpi("blue")}
 					icon={MagnifyingGlassIcon}
 					label="Organic traffic"
-					value={hasSearch ? compact(now.clicks) : "—"}
+					value={hasSearch ? compact(now.clicks) : report?.clicks != null ? compact(report.clicks) : "—"}
 					delta={hasSearch && canCompare ? <Delta value={change(now.clicks, before.clicks)} /> : undefined}
-					note={hasSearch ? `Clicks, last ${days} days` : "Connect Search Console in Settings"}
+					note={hasSearch ? `Clicks, last ${days} days` : report ? report.start+" – "+report.end : "Waiting for Google reports"}
 					chart={<Spark values={bucket(win.current.map((r) => r.clicks))} color={TONES.blue} name="Clicks" />}
 					onClick={() => goTo("performance")}
 				/>
@@ -134,7 +136,7 @@ function Trend({ data }: { data: Data }) {
 					</span>
 				</>
 			) : (
-				<NoData>
+				googleReport(data.reports) ? <ReportTrend report={googleReport(data.reports)!} days={days} metric="clicks"/> : <NoData>
 					No Search Console data yet. Connect it in <PageLink page="settings">Settings</PageLink>, then sync.
 				</NoData>
 			)}

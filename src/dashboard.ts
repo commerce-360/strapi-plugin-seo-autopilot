@@ -75,7 +75,7 @@ export async function home(ctx: PluginContext): Promise<Views["home"]> {
 	const visible = mentions.filter((m) => !m.flags.ignored);
 	return {
 		setupFinished: Boolean(setup.finishedAt || setup.exitedAt),
-		gsc: gscEnabled(s),
+		gsc: gscEnabled(s) || Boolean(s.reportDate),
 		syncedAt: synced?.at ?? "",
 		targetDomain: s.targetDomain,
 		daily: daily ?? [],
@@ -107,7 +107,7 @@ export async function rankings(ctx: PluginContext): Promise<Views["rankings"]> {
 	const refreshed = await ctx.kv.get<{ at: string; domain: string }>("keywords:refreshed");
 	const rows = [...data.rows].sort((a, b) => (b.clicks ?? b.traffic ?? 0) - (a.clicks ?? a.traffic ?? 0)).slice(0, 1_000);
 	return {
-		gsc: gscEnabled(s),
+		gsc: gscEnabled(s) || Boolean(s.reportDate),
 		syncedAt: synced?.at ?? "",
 		refreshedAt: refreshed?.domain === s.targetDomain ? refreshed.at : "",
 		intents: intentTotals(data.rows),
@@ -152,14 +152,22 @@ export async function sitePages(ctx: PluginContext): Promise<Views["sitePages"]>
 			advice.set(item.path, [...(advice.get(item.path) ?? []), { title: RULES[list.rule].title, detail: item.detail }]);
 		}
 	}
-	const pages: PageRow[] = data.pages.map((p) => {
+	const observed = new Map(data.pages.map(p => [p.path,p]));
+	const entries = new Map(data.posts.filter(p=>p.data.entryId).map(p=>[pagePath(p.data.url),p.data]));
+	const paths = new Set([...observed.keys(),...info.keys(),...entries.keys()]);
+	const pages: PageRow[] = [...paths].map((path) => {
+		const post = entries.get(path);
+		const measured = observed.get(path);
+		const p = measured ?? {path, url:post?.url || ctx.url(path),clicks:0,impressions:0,ctr:0,position:0,prevClicks:0,change:null,status:"Stable" as const,topQuery:"",queries:[]};
 		const known = info.get(p.path);
 		const kw = keywords.get(p.path);
 		return {
 			path: p.path,
 			url: p.url,
-			title: known?.title || data.posts.find((x) => pagePath(x.data.url) === p.path)?.data.title || p.path,
-			type: known?.collection ?? "page",
+			title: known?.title || post?.title || p.path,
+			measured: Boolean(measured),
+			type: known?.collection ?? post?.collection ?? "page",
+			entry: post ? {collection:post.collection,id:post.entryId} : undefined,
 			clicks: p.clicks,
 			impressions: p.impressions,
 			ctr: p.ctr,
@@ -186,9 +194,9 @@ export async function sitePages(ctx: PluginContext): Promise<Views["sitePages"]>
 				: {}),
 		};
 	});
-	const states = [...index.values()];
+	const states = pages.map(page => page.index);
 	return {
-		gsc: gscEnabled(s),
+		gsc: gscEnabled(s) || Boolean(s.reportDate),
 		syncedAt: synced?.at ?? "",
 		daily: daily ?? [],
 		pages,

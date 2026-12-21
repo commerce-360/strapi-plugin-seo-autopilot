@@ -13,7 +13,7 @@ import { ActionButton, BarButton, Card, Count, DataTable, Hint, Note, Page, Page
 
 const LEVELS: { level: HealthLevel; title: string; note: string; action: string; label: string; task: "audit" | "crawl" | "speed" }[] = [
 	{ level: "onpage", title: "On-page", note: "Strapi content and internal links. Runs locally.", action: "onpage_run", label: "Run", task: "audit" },
-	{ level: "crawl", title: "Crawl", note: "Treg OnPage, up to 500 pages, monthly. Click again to collect results.", action: "crawl_run", label: "Crawl", task: "crawl" },
+	{ level: "crawl", title: "Crawl", note: "Treg OnPage checks up to 500 pages. Run again to collect results.", action: "crawl_run", label: "Crawl", task: "crawl" },
 	{ level: "speed", title: "Speed", note: "CrUX field data (lab run as fallback), top 20 pages by clicks, weekly. One page per click.", action: "speed_run", label: "Check", task: "speed" },
 ];
 
@@ -49,13 +49,16 @@ export function Audit() {
 			)}
 			subtitle={audit && (completedAt ? <Hint text={formatAuditTime(completedAt)}>Crawled {day(completedAt)}</Hint> : "No completed crawl")}
 			actions={audit && (
-				<BarButton title="Start a site crawl or collect a running crawl" disabled={Boolean(busy)} loading={busy === "crawl_run:"} onClick={() => void run("crawl_run")}>
-					Crawl
-				</BarButton>
+				<>
+				<BarButton title="Check up to 12 published URLs in this website" disabled={Boolean(busy)} loading={busy === "published_html:"} onClick={() => void run("published_html")}>Check live pages</BarButton>
+				<BarButton title="Start or collect a billed Treg crawl" disabled={Boolean(busy)} loading={busy === "crawl_run:"} onClick={() => void run("crawl_run")}>
+					Crawl with Treg
+				</BarButton></>
 			)}
 		>
 			{(data) => (
 				<>
+					{data.summaries.crawl?.note && <Note>{data.summaries.crawl.note}</Note>}
 					<SiteAuditDashboard data={data} />
 					<details className="sa-audit-tools" open>
 						<summary className="cursor-pointer text-sm font-medium text-kumo-default">On-page, crawl, speed, and internal-link tools</summary>

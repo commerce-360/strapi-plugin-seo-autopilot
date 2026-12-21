@@ -71,7 +71,7 @@ export const ISSUE_LABELS: Record<string, string> = {
 	slug_long: "Slug too long",
 	noindex: "Published but set to noindex",
 	not_in_sitemap: "Missing from the sitemap",
-	broken_link: "Broken link",
+	page_response: "Page response", no_h1_tag: "Missing main heading", broken_link: "Broken link",
 	redirect_chain: "Redirect chain",
 	canonical_error: "Canonical error",
 	duplicate_content: "Duplicate content",

@@ -3,6 +3,8 @@ import type { ImageSettings } from "./lib/image-provider-types";
 import type { WeeklyQueueSlot } from "./lib/queue-schedule-types";
 
 export interface Settings extends ImageSettings {
+  // A CMS search worker can supply measured reports without a direct Google credential.
+  reportDate?: string;
 	/** Token for Treg SEO data requests. */
 	tregToken: string;
 	llmProvider: Provider;

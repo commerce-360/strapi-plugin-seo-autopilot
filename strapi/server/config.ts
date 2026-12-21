@@ -40,6 +40,11 @@ export type ReportMetric = {
 	position: number | null;
 };
 export type ReportSummary = {
+	trend?: { date: string; clicks: number; impressions: number; position: number | null }[];
+	observedAt?: string;
+	previousPages?: ReportMetric[];
+	previousQueries?: ReportMetric[];
+	partial?: boolean;
 	pages?: ReportMetric[];
 	queries?: ReportMetric[];
 	queryPeriod?: string;
@@ -52,7 +57,23 @@ export type ReportSummary = {
 	position: number | null;
 	availability: string;
 };
+export type Pilot = {
+	observedAt: string;
+	rows: {
+		country: string;
+		query: string;
+		url: string;
+		position: number | null;
+		previousPosition: number | null;
+		checkedAt: string | null;
+		searchVolume: number | null;
+		competitors: { url: string; position: number }[];
+	}[];
+	opportunities: { country: string; query: string; url: string; searchVolume: number | null }[];
+};
 export type Site = {
+	loadKeywords?: () => Promise<Pilot | null>;
+	providerConfigError?: boolean;
 	loadReports?: (strapi: Core.Strapi, view: string) => Promise<ReportSummary[]>;
 	auditOnly?: boolean;
 	loadInspections?: (

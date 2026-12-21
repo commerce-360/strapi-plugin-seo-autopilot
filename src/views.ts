@@ -111,6 +111,7 @@ export interface QueryRow extends KeywordRow {
 }
 
 export interface PageRow {
+	measured: boolean;
 	path: string;
 	url: string;
 	title: string;
@@ -180,6 +181,7 @@ export interface Views {
 		mentions: { total: number; positive: number; neutral: number; negative: number; recent: MentionRow[]; configured: boolean; /** Publish dates, for the change against the previous period. */ dates: string[] };
 	};
 	rankings: {
+		pilot?: import("../strapi/server/config").Pilot | null;
 		reports?:import('../strapi/server/config').ReportSummary[];
 		intents: IntentTotal[];
 		gsc: boolean;
@@ -264,6 +266,7 @@ export interface Views {
 		tracked: string[];
 	};
 	opportunities: {
+		pilot?: import("../strapi/server/config").Pilot | null;
 		lists: OpportunityList[];
 		gsc: boolean;
 		keywordsAt: string;
@@ -293,6 +296,7 @@ export interface Views {
 	researchHistory: ResearchHistoryPage;
 	savedResearch: SavedResearch | null;
 	competitors: {
+		pilot?: import("../strapi/server/config").Pilot | null;
 		competitors: Competitor[];
 		domain: Overview | null;
 		suggested: { domain: string; shared: number | null; score: number | null; traffic: number | null }[];
@@ -321,6 +325,7 @@ export interface Views {
 	/** Null when GA4 is not set up. */
 	live: { users: number | null };
 	performance: {
+ worker: boolean;
  reports?:import('../strapi/server/config').ReportSummary[];
 		gsc: boolean;
 		ga4: boolean;
@@ -371,6 +376,8 @@ export interface Views {
 		links: { most: LinkedPage[]; orphans: LinkedPage[] };
 	};
 	settings: {
+		managed?: string[];
+		providerConfigError?:boolean;
 		values: Omit<Settings, SecretKey>;
 		saved: Record<SecretKey, boolean>;
 		spend: Spend;

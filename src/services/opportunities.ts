@@ -435,9 +435,9 @@ export async function loadOpportunityData(ctx: PluginContext, settings?: Setting
 	const s = settings ?? (await loadSettings(ctx));
 	const db = store(ctx);
 	const [pages, queries, posts, issues, competitors, records, ideas, prompts, nodes, linkIdeas, backlinks, profile, scores, competitorScores, learned] = await Promise.all([
-		queryAll(db.pages),
-		queryAll(db.queries),
-		queryAll(db.tracked),
+		queryAll(db.pages, {}, 2000),
+		queryAll(db.queries, {}, 1000),
+		queryAll(db.tracked, {}, 20000),
 		queryAll(db.issues, {}, 900),
 		listCompetitors(ctx),
 		listRecords(ctx, s),

@@ -73,10 +73,11 @@ export async function checkSetup(ctx: PluginContext, group = ""): Promise<Check[
 		run("AI Provider", Boolean(s.llmApiKey), "Add the API key", "Check the API key", () => llm(ctx, s)),
 		run(
 			"Search Console",
-			Boolean(s.gscServiceAccount && s.gscSiteUrl),
+			Boolean((s.gscServiceAccount && s.gscSiteUrl) || s.reportDate),
 			"Add the service account JSON and property",
 			"Enable the Search Console API and add the service account email as a user of the property",
 			async () => {
+				if ((!s.gscServiceAccount || !s.gscSiteUrl) && s.reportDate) return "Google report received from the search worker on " + s.reportDate.slice(0,10);
 				await searchAnalytics(ctx, s, await google(), { startDate: daysAgo(5), endDate: daysAgo(3), dimensions: ["date"] });
 				return "Property is readable";
 			},

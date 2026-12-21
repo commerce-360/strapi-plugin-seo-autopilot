@@ -12,9 +12,11 @@ import { loadSettings } from "../lib/settings";
 import { hashId, now, queryAll, replaceRows, store } from "../lib/store";
 import type { ContentInfo, HealthLevel, HealthSummary, Issue, LinkNode, Settings } from "../types";
 import { aeoChecks, headingsOf } from "./aeo";
+import { checkPublished } from "./site-check";
 import { recordCrawl } from "./audit-history";
 import { crawlReport, hasTregToken, startCrawl, type CrawlLink, type CrawlPage } from "./treg";
 import { cruxVitals, daysAgo, googleToken, gscEnabled, inspectUrl, labVitals, type Vitals } from "./google";
+import { syncWorkerInspections } from "./sync";
 import { registerEntries } from "./register";
 
 export const healthKey = (level: HealthLevel) => `health:${level}`;
@@ -170,14 +172,15 @@ async function sitemapPaths(ctx: PluginContext, s: Settings): Promise<Set<string
 	}
 }
 
-export async function runOnPage(ctx: PluginContext): Promise<string> {
+export async function runOnPage(ctx: PluginContext, initial = false): Promise<string> {
 	const s = await loadSettings(ctx);
 	const [{ entries, truncated }, sitemap, tracked, snapshots] = await Promise.all([
 		listPublished(ctx, s.trackedCollections),
-		sitemapPaths(ctx, s),
-		queryAll(store(ctx).tracked),
-		queryAll(store(ctx).pages),
+		initial ? null : sitemapPaths(ctx, s),
+		queryAll(store(ctx).tracked, {}, 20000),
+		queryAll(store(ctx).pages, {}, 2000),
 	]);
+	if (initial && !entries.length) return "No published pages yet";
 	if (!entries.length) throw new Error("No published entries found. Check the selected collections, locale and site filter.");
 	const keywords = new Map(tracked.map((row) => [row.id, row.data.keyword]));
 	const result = onPageChecks(
@@ -196,7 +199,7 @@ export async function runOnPage(ctx: PluginContext): Promise<string> {
 		.sort((a, b) => b.impressions - a.impressions)
 		.map((p) => ({ path: p.path, query: p.topQuery }));
 	await ctx.kv.set(LINK_IDEAS_KEY, linkIdeas(result.texts, targets));
-	const notes = [truncated && "Stopped at the page limit.", !sitemap && (ctx.http ? "The sitemap could not be read, so it was not checked." : "Enable network access to include the sitemap.")];
+	const notes = [truncated && "Stopped at the page limit.", initial ? "Initial content review. Run the audit to check the live sitemap." : !sitemap && (ctx.http ? "The sitemap could not be read, so it was not checked." : "Enable network access to include the sitemap.")];
 	const summary: HealthSummary = {
 		updatedAt: now(),
 		score: result.score,
@@ -206,6 +209,7 @@ export async function runOnPage(ctx: PluginContext): Promise<string> {
 	};
 	await ctx.kv.set(healthKey("onpage"), summary);
 	await registerEntries(ctx, entries);
+	await ctx.kv.delete("worker:inspected");
 	return `Checked ${entries.length} page(s)`;
 }
 
@@ -356,7 +360,7 @@ export async function speedStep(ctx: PluginContext, force = false): Promise<stri
 /** Inspect posts that were never inspected first, then the ones checked longest ago. */
 export async function inspectStep(ctx: PluginContext, limit = 5): Promise<string> {
 	const s = await loadSettings(ctx);
-	if (!gscEnabled(s)) return "Search Console is not set up";
+	if (!gscEnabled(s)) return syncWorkerInspections(ctx, true);
 	const today = daysAgo(0);
 	const used = await ctx.kv.get<{ date: string; count: number }>("inspect:count");
 	const count = used?.date === today ? used.count : 0;
@@ -383,3 +387,14 @@ export async function inspectStep(ctx: PluginContext, limit = 5): Promise<string
 	if (failed?.status === "rejected" && settled.every((r) => r.status === "rejected")) throw failed.reason;
 	return `Inspected ${items.length} URL(s)`;
 }
+
+export async function checkSite(ctx:PluginContext) {
+ const s = await loadSettings(ctx);
+ const result=await checkPublished(ctx,s);
+		const date=now();
+		const domain=s.targetDomain;
+		await saveIssues(ctx,"crawl",result.problems);
+		await recordCrawl(ctx,domain,{id:"site-"+date,date,score:result.score,partial:result.partial},result.pages,result.problems);
+		await ctx.kv.set(healthKey("crawl"),{domain,updatedAt:date,score:result.score,pages:result.pages.length,counts:countByType(result.problems),note:result.note});
+		return result.note;
+	}

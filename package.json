@@ -1,6 +1,6 @@
 {
   "name": "strapi-plugin-seo-autopilot",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "SEO Autopilot for Strapi 5. Site-specific audits, search visibility, editorial workflows and catalog recovery.",
   "repository": "github:commerce-360/strapi-plugin-seo-autopilot",
@@ -59,6 +59,7 @@
     "echarts": "6.1.0",
     "emdash": "1.6.0",
     "esbuild": "^0.27.0",
+    "htmlparser2": "8.0.2",
     "knex": "^3.1.0",
     "prettier": "3.9.9",
     "react": "18.3.1",

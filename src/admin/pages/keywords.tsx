@@ -1,4 +1,6 @@
+import { MarketResearch } from "../../../strapi/admin/reports";
 import {SearchRows} from "../../../strapi/admin/reports";
+import {googleReport,ReportTrend} from "../../../strapi/admin/reports";
 import { cost, CostLabel } from "../billing";
 import { Button, InputGroup, Select } from "@cloudflare/kumo";
 import { DownloadSimpleIcon, ListBulletsIcon, MagnifyingGlassIcon, PlusIcon, SparkleIcon, StarIcon, TrendUpIcon, TrophyIcon } from "@phosphor-icons/react";
@@ -29,6 +31,7 @@ export function Keywords() {
 			{(data) => (
 				<>
 					<SearchRows reports={data.reports} kind="queries"/>
+<MarketResearch pilot={data.pilot} view="rankings"/>
 <Rankings data={data} busy={busy} run={run} />
 					<Card title="Search intents">
 						<DataTable
@@ -59,6 +62,7 @@ function Rankings({ data, busy, run }: { data: Data; busy: string; run: Run }) {
 	const { days, compare } = useDash();
 	const [open, setOpen] = useState<KeywordRow | null>(null);
 	const win = windows(data.daily, days);
+	const report = googleReport(data.reports);
 	const now = totals(win.current);
 	const before = totals(win.previous);
 	const months = monthly(data.history);
@@ -87,9 +91,9 @@ function Rankings({ data, busy, run }: { data: Data; busy: string; run: Run }) {
 					tone="green"
 					icon={TrendUpIcon}
 					label="Average position"
-					value={now.position ? position(now.position) : "—"}
+					value={now.position ? position(now.position) : report?.position ? position(report.position) : "—"}
 					delta={now.position && withCompare && before.position ? <Delta value={now.position - before.position} inverse digits={1} unit="" /> : undefined}
-					note={`Impression-weighted, last ${days} days`}
+					note={!data.daily.length && report ? report.start+" – "+report.end : `Impression-weighted, last ${days} days`}
 					chart={<Spark values={bucketAverage(win.current.map((r) => r.position))} color={TONES.green} name="Position" />}
 				/>
 				<Kpi
@@ -190,7 +194,7 @@ function Trend({ data }: { data: Data }) {
 					</span>
 				</>
 			) : (
-				<NoData>No Search Console data yet.</NoData>
+				googleReport(data.reports) ? <ReportTrend report={googleReport(data.reports)!} days={days} metric="position"/> : <NoData>No Search Console data yet.</NoData>
 			)}
 		</Section>
 	);
