@@ -68,7 +68,7 @@ export default {
 			to: "plugins/" + id,
 			icon: Icon,
 			intlLabel: { id: id + ".title", defaultMessage: "SEO Autopilot" },
-			permissions,
+			permissions: [...permissions,{action:"plugin::seo-autopilot.read",subject:null}],
 			Component: () => import("./workspace"),
 		});
 		app.registerPlugin({ id, name: "SEO Autopilot" });

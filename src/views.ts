@@ -383,6 +383,7 @@ export interface Views {
 	settings: {
 		managed?: string[];
 		manualTreg?: boolean;
+		links?: Record<string,string>;
 		weekly?: { week: string; generatedAt: string; text: string } | null;
 		subscribed?: boolean;
 		providerConfigError?:boolean;

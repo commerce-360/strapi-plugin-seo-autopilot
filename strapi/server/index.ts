@@ -9,7 +9,9 @@ import { register } from "../../src/services/register";
 import { loadSettings } from "../../src/lib/settings";
 import { store } from "../../src/lib/store";
 import { defaults, siteFor, validate, type Config } from "./config";
-import { context } from "./context";
+import { context, linksFor } from "./context";
+import { type Provider, providers } from "../connections";
+import { batch, report, scopeFor } from "./portfolio";
 import { inventory } from "./inventory";
 import { record } from "./store";
 import { subscribe, subscribers, weeklyReport } from "./weekly";
@@ -37,19 +39,32 @@ async function refresh(strapi: Core.Strapi) {
 	await loading;
 }
 
-const routes = ["editor", "sites", "view", "action", "inventory", "checklist", "tools", "schedule"].map(
-	(name) => ({
-		method: "POST",
-		path: "/" + name,
-		handler: "autopilot." + name,
-		config: {
-			policies: [
-				"admin::isAuthenticatedAdmin",
-				{ name: "admin::hasPermissions", config: { actions: [manage] } },
-			],
-		},
-	}),
-);
+const read = "plugin::seo-autopilot.read";
+const readerRoutes = new Set(["directory", "report"]);
+const routes = [
+	"directory",
+	"report",
+	"summary",
+	"batch",
+	"editor",
+	"sites",
+	"view",
+	"action",
+	"inventory",
+	"checklist",
+	"tools",
+	"schedule",
+].map((name) => ({
+	method: "POST",
+	path: "/" + name,
+	handler: "autopilot." + name,
+	config: {
+		policies: [
+			"admin::isAuthenticatedAdmin",
+			{ name: "admin::hasPermissions", config: { actions: [readerRoutes.has(name) ? read : manage] } },
+		],
+	},
+}));
 
 // Populate the stores used by research, suggestions, the writer and the
 // scheduler. Workspace visits require no outbound requests or paid services.
@@ -94,7 +109,26 @@ function controllers({ strapi }: Host) {
 			async (http: any) => {
 				http.set("Cache-Control", "private, no-store");
 				const { site: id, input = {} } = http.request.body ?? {};
-				if (path === "/sites") await refresh(strapi);
+				const reader = readerRoutes.has(path.slice(1));
+				if (reader && !config.access) return http.forbidden("Site assignments are unavailable.");
+				if (path === "/sites" || path === "/directory" || path === "/batch") await refresh(strapi);
+				const scope = await scopeFor(strapi, config, http.state?.user);
+				if (!reader && !scope.manage) return http.forbidden("Administrator access required.");
+				const sites = scope.sites;
+				if (path === "/directory") {
+					http.body = { data: Object.entries(sites).map(([id, s]) => ({ id, origin: s.origin, cron: !!s.cron })) };
+					return;
+				}
+				if (path === "/batch") {
+					try {
+						http.body = { data: await batch(strapi, config, input, (id) => schedules?.forSite(id)) };
+					} catch {
+						return http.badRequest(
+							"Check your selection, provider settings or schedule. No shared connection was changed.",
+						);
+					}
+					return;
+				}
 				if (path === "/editor") {
 					const { uid, documentId, locale } = input ?? {};
 					if (
@@ -149,8 +183,9 @@ function controllers({ strapi }: Host) {
 					};
 					return;
 				}
-				if (typeof id !== "string" || !Object.hasOwn(config.sites, id))
-					return http.badRequest("Choose a configured site");
+				if (reader && (typeof id !== "string" || !Object.hasOwn(sites, id)))
+					return http.forbidden("Choose an assigned site.");
+				if (typeof id !== "string" || !Object.hasOwn(sites, id)) return http.badRequest("Choose a configured site");
 				const site = siteFor(config, id);
 				if (
 					site.auditOnly &&
@@ -160,10 +195,20 @@ function controllers({ strapi }: Host) {
 						(path === "/action" && input?.action_id !== "onpage_run"))
 				)
 					return http.forbidden("Only local audits are enabled");
-				const ctx = context(strapi, config, id, schedules?.forSite(id), path === "/view");
+				const ctx = context(
+					strapi,
+					config,
+					id,
+					schedules?.forSite(id),
+					path === "/view" || reader || path === "/summary",
+				);
 				try {
 					let data;
 					switch (path) {
+						case "/summary":
+						case "/report":
+							data = await report(strapi, config, id, ctx, input?.section, !reader);
+							break;
 						case "/view":
 							if (site.loadReports && !site.auditOnly && workspaceViews.has(input.name)) {
 								try {
@@ -175,17 +220,24 @@ function controllers({ strapi }: Host) {
 							data = await view(ctx, input);
 							if (site.loadKeywords && ["rankings", "competitors", "opportunities"].includes(input.name))
 								data = { ...data, pilot: await site.loadKeywords() };
-							if (input.name === "settings")
+							if (input.name === "settings") {
+								const links = await linksFor(strapi.db.connection, config, id);
 								data = {
 									...data,
+									links,
 									managed: Object.keys(site.settings ?? {}),
 									manualTreg: site.manualTreg,
-									...(site.adminDigests ? {
-										weekly: await weeklyReport(strapi, site, ctx).then(({week,generatedAt,text}) => ({week,generatedAt,text})).catch(() => null),
-										subscribed: !!(await subscribers(strapi,id).get(String(http.state?.user?.id))),
-									} : {}),
+									...(site.adminDigests
+										? {
+												weekly: await weeklyReport(strapi, site, ctx)
+													.then(({ week, generatedAt, text }) => ({ week, generatedAt, text }))
+													.catch(() => null),
+												subscribed: !!(await subscribers(strapi, id).get(String(http.state?.user?.id))),
+											}
+										: {}),
 									providerConfigError: !!site.providerConfigError,
 								};
+							}
 							if (site.loadReports && ["home", "performance", "sitePages", "rankings"].includes(input.name))
 								data = { ...data, reports: await site.loadReports(strapi, input.name) };
 							break;
@@ -195,8 +247,38 @@ function controllers({ strapi }: Host) {
 									return http.forbidden("Weekly email is unavailable.");
 								const enabled = input.action_id === "subscribe_weekly";
 								await subscribe(strapi, id, http.state.user.id, enabled);
-								data = { type: "success", message: enabled ? "Weekly reports will go to your Strapi account email." : "Weekly email stopped." };
+								data = {
+									type: "success",
+									message: enabled
+										? "Weekly reports will go to your Strapi account email."
+										: "Weekly email stopped.",
+								};
 								break;
+							}
+							if (input.action_id === "save_settings" && input.values) {
+								const links = await linksFor(strapi.db.connection, config, id);
+								const keys = (Object.keys(links) as Provider[]).flatMap((p) => [...providers[p].keys]);
+								if (keys.length) {
+									const current = await loadSettings(ctx);
+									if (
+										keys.some(
+											(k) =>
+												input.values[k] != null &&
+												input.values[k] !== "" &&
+												input.values[k] !== current[k as keyof typeof current],
+										)
+									) {
+										data = {
+											type: "error",
+											message:
+												"This connection is shared. Switch to site settings in All websites → Integrations before editing it.",
+										};
+										break;
+									}
+									input.values = Object.fromEntries(
+										Object.entries(input.values).filter(([k]) => !keys.includes(k as (typeof keys)[number])),
+									);
+								}
 							}
 							if (input.action_id === "save_settings" && site.settings && input.values) {
 								const locked = Object.keys(site.settings).filter((key) => {
@@ -369,6 +451,12 @@ export default {
 	},
 	async bootstrap({ strapi }: Host) {
 		await strapi.admin.services.permission.actionProvider.registerMany([
+			{
+				section: "plugins",
+				pluginName: id,
+				uid: "read",
+				displayName: "Read SEO reports for assigned websites",
+			},
 			{
 				section: "plugins",
 				pluginName: id,

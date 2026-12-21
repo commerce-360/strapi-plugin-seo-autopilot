@@ -1,6 +1,6 @@
 import { RULES, type Rule } from "../../lib/rules";
 
-const KEY = "seo-autopilot:overview-opportunity-tabs";
+const KEY = "seo-autopilot:overview-opportunity-tabs" + ":" + (new URLSearchParams(globalThis.location?.search).get("site")??"all");
 const DEFAULT_RULES: Rule[] = ["easy_win", "low_hanging", "gap"];
 
 export function readOverviewTabs(): Rule[] {

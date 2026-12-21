@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from "react";
 
 export const RANGES: Record<string, string> = { "7": "7 days", "30": "30 days", "90": "90 days", "365": "12 months" };
-const KEY = "seo-autopilot:dash";
+const KEY = "seo-autopilot:dash" + ":" + (new URLSearchParams(globalThis.location?.search).get("site")??"all");
 const EVENT = "seo-autopilot:dash-changed";
 
 interface State {

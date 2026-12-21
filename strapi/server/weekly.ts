@@ -17,7 +17,13 @@ export function weekStart(at: Date) {
 	return day.toISOString().slice(0, 10);
 }
 
-export async function weeklyReport(strapi: Core.Strapi, site: Site, ctx: PluginContext, at = new Date()) {
+export async function weeklyReport(
+	strapi: Core.Strapi,
+	site: Site,
+	ctx: PluginContext,
+	at = new Date(),
+	persist = true,
+) {
 	const week = weekStart(at);
 	const previous = await ctx.kv.get<Digest>(snapshotKey);
 	if (previous?.week === week) return previous;
@@ -56,7 +62,7 @@ export async function weeklyReport(strapi: Core.Strapi, site: Site, ctx: PluginC
 		week,
 		generatedAt: at.toISOString(),
 	};
-	await ctx.kv.set(snapshotKey, result);
+	if (persist) await ctx.kv.set(snapshotKey, result);
 	return result;
 }
 

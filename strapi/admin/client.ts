@@ -22,11 +22,12 @@ export function bind(site: Site, go: typeof navigate) {
 }
 export const post = <T>(route: string, input: unknown) => request<T>(route, input, current.id);
 const base = () => window.location.pathname.split("/plugins/seo-autopilot")[0];
-export function pageHref(page: string) {
+export function siteHref(page: string, site?: string) {
 	const url = new URL(base() + "/plugins/seo-autopilot/" + page, window.location.origin);
-	url.searchParams.set("site", current.id);
+	if (site) url.searchParams.set("site", site);
 	return url.pathname + url.search + url.hash;
 }
+export const pageHref = (page: string) => siteHref(page, current.id);
 export function visitHref(path: string) {
 	const url = new URL(path, window.location.origin);
 	navigate(url.pathname.slice(base().length) + url.search + url.hash);

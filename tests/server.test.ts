@@ -15,6 +15,8 @@ import { recordSpend, currentSpend } from "../src/services/budget";
 import { postChecklist } from "../src/ui/post-checklist";
 import { duePublications, schedulePublication } from "../strapi/server/publication";
 import plugin from "../strapi/server";
+import { batch,summary,scopeFor } from "../strapi/server/portfolio";
+import {total,rank,combined} from "../strapi/admin/portfolio-data";
 import { weekStart, deliverWeekly, weeklyReport, subscribe, subscribers } from "../strapi/server/weekly";
 import { scheduler } from "../strapi/server/schedules";
 
@@ -113,7 +115,7 @@ test("Strapi plugin registers only protected admin routes and a private table", 
 				r.method === "POST" &&
 				r.config.policies.includes("admin::isAuthenticatedAdmin") &&
 				r.config.policies.some(
-					(p) => typeof p !== "string" && p.config.actions.includes("plugin::seo-autopilot.manage"),
+					(p) => typeof p !== "string" && p.config.actions.includes(["/directory","/report"].includes(r.path)?"plugin::seo-autopilot.read":"plugin::seo-autopilot.manage"),
 				),
 		),
 	);
@@ -778,4 +780,86 @@ test("weekly opt-in is per admin and site, rechecks permissions and claims at mo
 	await handlers.action(http);
 	await run("2099-01-12T08:00:00Z");
 	assert.deepEqual(sent, ["7@example.test"]);
+});
+
+test("assigned readers never receive other domains, provider credentials or management operations",async t=>{
+ const {strapi,config}=await fixture(t);
+ Object.assign(config.sites.alpha,{websiteId:"a",network:true,settings:{tregToken:"hidden"}});
+ config.sites.bravo.websiteId="b";
+ config.access=async()=>[{domain:"alpha.example",documentId:"a"},{domain:"bravo.example",documentId:"other"}];
+ const {sites}=await scopeFor(strapi,config,{});
+ assert.deepEqual(Object.keys(sites),["alpha"]);
+ strapi.config={get:()=>config};
+ const api=plugin.controllers.autopilot({strapi});
+ const http:any={state:{user:{id:9}},set(){},request:{body:{site:"alpha",input:{section:"overview"}}},forbidden(){this.blocked=true}};
+ await api.directory(http);
+ assert.equal(http.body.data.length,1);
+ await api.report(http);
+ assert.equal(http.body.data.id,"alpha");
+ assert.equal(http.body.data.integrations,null);
+ assert.doesNotMatch(JSON.stringify(http.body),/hidden|bravo/);
+ for(const route of ["summary","sites","view","tools","editor","action","inventory","batch","schedule","checklist"]){
+  http.blocked=false;await api[route](http);assert.ok(http.blocked,route);
+ }
+ config.access=async()=>[];
+ http.blocked=false;
+ await api.report(http);
+ assert.ok(http.blocked);
+});
+
+test("one encrypted source drives only selected connections, with explicit restoration and host locks",async t=>{
+ const {config,db,strapi}=await fixture(t);
+ for(const site of Object.values(config.sites))Object.assign(site,{network:true,manualTreg:true});
+ const a=settingsFor(db,"alpha",config),b=settingsFor(db,"bravo",config);
+ await a.set("tregToken","first-source");await b.set("tregToken","local-token");
+ const connect={operation:"connect",ids:["bravo"],provider:"treg",source:"alpha"};
+ await batch(strapi,config,connect);
+ assert.equal(await b.get("tregToken"),"first-source");
+ await a.set("tregToken","replacement");
+ assert.equal(await b.get("tregToken"),"replacement");
+ const info=await summary(strapi,config,"bravo",context(strapi,config,"bravo"),true);
+ assert.equal(info.integrations?.links.treg,"alpha");
+ assert.doesNotMatch(JSON.stringify(info),/first-source|replacement|local-token/);
+ assert.doesNotMatch(JSON.stringify(await db(table).select("payload")),/first-source|replacement|local-token/);
+ await assert.rejects(batch(strapi,config,{...connect,ids:["bravo","missing"]}));
+ config.sites.alpha.websiteId="changed";
+ assert.equal(await b.get("tregToken"),"");
+ await batch(strapi,config,{...connect,source:null});
+ assert.equal(await b.get("tregToken"),"local-token");
+ config.sites.bravo.settings={tregToken:"locked"};
+ await assert.rejects(batch(strapi,config,connect));
+ assert.equal(await b.get("tregToken"),"locked");
+});
+
+test("bulk refresh and audits stay local, schedules only change selected domains",async t=>{
+ const {config,strapi}=await fixture(t);
+ const network=t.mock.method(globalThis,"fetch",async()=>new Response("{}"));
+ for(const site of Object.values(config.sites))Object.assign(site,{network:true,cron:true,manualTreg:true,loadReports:async()=>[]});
+ const calls:string[]=[];
+ const schedule=(id:string)=>({list:async()=>[],schedule:async(name:string,{schedule}:any)=>calls.push(id+":"+name+":"+schedule)});
+ const plan={ids:["alpha"],operation:"schedule",frequency:"weekly",weekday:3,hour:4};
+ await assert.rejects(batch(strapi,config,{...plan,hour:25},schedule));
+ await assert.rejects(batch(strapi,config,{...plan,operation:"numbers_run"},schedule));
+ await assert.rejects(batch(strapi,config,{...plan,ids:["alpha","unknown"]},schedule));
+ assert.equal(calls.length,0);
+ assert.equal((await batch(strapi,config,plan,schedule))[0].ok,true);
+ assert.ok(calls.includes("alpha:audit:0 4 * * 3"));
+ assert.equal(await context(strapi,config,"bravo").settings.get("numbersHour"),undefined);
+ for(const operation of ["audit","refresh"]){
+ const results=await batch(strapi,config,{ids:["alpha","bravo"],operation});
+ assert.deepEqual(results.map(r=>r.ok),[true,true]);
+ }
+ assert.equal(network.mock.callCount(),0);
+});
+
+test("portfolio groups matching windows, ranks across sites and never merges stale weekly data",()=>{
+ const item=(start:string,clicks:number)=>({search:[{start,end:"2026-12-21",engine:"Google",clicks,impressions:12}]}) as any;
+ const t=total([item("11",4),item("10",8),item("11",0)],"Google");
+ assert.equal(t.count,2);assert.equal(t.clicks,4);assert.equal(t.impressions,24);
+ assert.equal(total([],"Bing"),undefined);
+ assert.deepEqual(rank([{gain:5},{gain:null},{gain:20}] as any).map(x=>x.gain),[20,5,null]);
+ const report=combined([{domain:"alpha",report:{week:"2026-12-21",generatedAt:"",text:"current",declining:3,unindexed:1}},{domain:"bravo",report:{week:"2026-12-14",generatedAt:"",text:"expired"}}]);
+ assert.equal(report?.included.length,1);
+ assert.match(report!.overview,/3 pages with declining traffic/);
+ assert.match(report!.text,/current/);assert.doesNotMatch(report!.text,/expired/);
 });

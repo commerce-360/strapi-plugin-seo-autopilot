@@ -2,7 +2,7 @@
 export const ID = "emdash-plugin-seo-autopilot";
 export const NAME = "SEO Autopilot";
 export const DESCRIPTION = "SEO and AI answer visibility: keywords, competitors, opportunities, site audit and AI drafting.";
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 
 export const CAPABILITIES = [
 	"content:read",
