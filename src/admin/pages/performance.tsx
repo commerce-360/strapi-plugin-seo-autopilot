@@ -102,7 +102,7 @@ export function Performance() {
 				const hasRows = {
 					pages: data.pages.length > 0,
 					queries: data.queries.length > 0,
-					conversions: data.pages.some((page) => page.ga4),
+					conversions: data.landingMetrics ? data.landingMetrics.length>0 : data.pages.some((page) => page.ga4),
 					index: data.gsc && data.posts.length > 0,
 				}[tab];
 				const selected = tab === "pages" ? data.pages.find((page) => page.path === openPage) : undefined;
@@ -183,7 +183,7 @@ function numberBoxes(data: Views["performance"], days: number, compare: boolean,
 					label="Page views"
 					value={views ? <Count value={current} /> : "—"}
 					{...(compareViews ? compared(current, sum(2 * days - 1, days)) : views ? {} : { note: "Click Sync to load" })}
-					side={<LiveUsers {...live} />}
+					side={data.analyticsWorker?undefined:<LiveUsers {...live} />}
 					chart={views && <TrendChart daily={views} metric="views" days={days} compare={compareViews} />}
 				/>
 			),
@@ -241,7 +241,7 @@ function numberBoxes(data: Views["performance"], days: number, compare: boolean,
 }
 
 function Analytics({ data, days, compare }: { data: Views["performance"]; days: number; compare: boolean }) {
-	const boxes = numberBoxes(data, days, compare, useLiveUsers(data.ga4));
+	const boxes = numberBoxes(data, days, compare, useLiveUsers(data.ga4 && !data.analyticsWorker));
 	return (
 		<>
 			{boxes.length ? <Boxes boxes={boxes} /> : <Note>No numbers yet. Connect your data in Settings, then sync.</Note>}
@@ -318,8 +318,10 @@ function Queries({ data: { queries, gsc }, columnControls }: Props) {
 	);
 }
 
-function Conversions({ data: { pages, ga4 }, columnControls }: Props) {
-	const rows = pages.filter((p) => p.ga4).sort((a, b) => b.ga4!.keyEvents - a.ga4!.keyEvents || b.ga4!.sessions - a.ga4!.sessions);
+function Conversions({ data: { pages, ga4, landingMetrics }, columnControls }: Props) {
+	const changes = new Map(pages.map(p=>[p.path,p.change]));
+	const measured = landingMetrics?.map(r=>({path:r.path,ga4:r,change:changes.get(r.path)??null}));
+	const rows = (measured ?? pages.filter((p) => p.ga4)).sort((a, b) => b.ga4!.keyEvents - a.ga4!.keyEvents || b.ga4!.sessions - a.ga4!.sessions);
 	return (
 		<>
 			<DataTable

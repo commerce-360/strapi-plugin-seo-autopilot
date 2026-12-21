@@ -329,6 +329,8 @@ export interface Views {
  reports?:import('../strapi/server/config').ReportSummary[];
 		gsc: boolean;
 		ga4: boolean;
+		analyticsWorker?: boolean;
+		landingMetrics?: NonNullable<import("./lib/worker").ProviderReport["analytics"]>["landings"];
 		syncedAt: string;
 		views: PageViews["daily"] | null;
 		daily: DailyTotal[];
@@ -372,6 +374,8 @@ export interface Views {
 		summaries: Health;
 		issues: Row<Issue>[];
 		tasks: Tasks;
+		speedWorker?:boolean;
+		speedFailed?:boolean;
 		inspectionSource: "direct" | "worker" | "unconfigured";
 		inspected: { indexed: number; notIndexed: number; pending: number };
 		links: { most: LinkedPage[]; orphans: LinkedPage[] };

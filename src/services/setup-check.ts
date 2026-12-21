@@ -84,20 +84,22 @@ export async function checkSetup(ctx: PluginContext, group = ""): Promise<Check[
 		),
 		run(
 			"GA4",
-			Boolean(s.gscServiceAccount && s.ga4PropertyId),
+			Boolean(s.analyticsDate || (s.gscServiceAccount && s.ga4PropertyId)),
 			"Optional: add the GA4 property ID",
 			"Enable the Google Analytics Data API and add the service account email as a Viewer of the property",
 			async () => {
+				if(s.analyticsDate && !(s.gscServiceAccount && s.ga4PropertyId)) return "Analytics report received on "+s.analyticsDate.slice(0,10);
 				await ga4LandingPages(ctx, s, await google(), 1);
 				return "Property is readable";
 			},
 		),
 		run(
 			"CrUX / PageSpeed",
-			Boolean(s.pagespeedKey),
+			Boolean(s.pagespeedKey || s.speedWorkerDate),
 			"Optional: add an API key",
 			"Enable the Chrome UX Report API and PageSpeed Insights API for this key",
 			async () => {
+				if(!s.pagespeedKey && s.speedWorkerDate) return "Worker configured on "+s.speedWorkerDate.slice(0,10)+". Use Audit to request a measurement.";
 				await cruxVitals(ctx, s, `https://${s.targetDomain || "web.dev"}/`);
 				return "CrUX key accepted. PageSpeed is checked on the first speed run.";
 			},

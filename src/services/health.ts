@@ -1,3 +1,4 @@
+import {providerFeed, type ProviderReport} from "../lib/worker";
 /**
  * The site audit in three levels: on-page checks (local content), crawl (Treg OnPage)
  * and speed (CrUX field data, PageSpeed as fallback). Plus URL Inspection per post.
@@ -321,7 +322,9 @@ type SpeedPages = Record<string, { checkedAt: string; passed: boolean | null }>;
 /** Check one of the top pages by clicks that was not checked for a week. One per invocation: Lighthouse is slow. */
 export async function speedStep(ctx: PluginContext, force = false): Promise<string> {
 	const s = await loadSettings(ctx);
-	if (!s.pagespeedKey) return "Add the PageSpeed API key in Settings";
+	const queue = providerFeed(ctx).requestSpeed;
+	if (!s.pagespeedKey && (!s.speedWorkerDate || !queue)) return "Add the PageSpeed API key in Settings";
+	if (!s.pagespeedKey && !force) return "Worker checks run on manual request only";
 	const { items } = await store(ctx).pages.query({ orderBy: { clicks: "desc" }, limit: SPEED_PAGES });
 	let urls = items.map((row) => row.data.url);
 	// Without Search Console data, fall back to the published posts.
@@ -331,6 +334,7 @@ export async function speedStep(ctx: PluginContext, force = false): Promise<stri
 	const age = (url: string) => Date.parse(state[url]?.checkedAt ?? "") || 0;
 	const url = [...urls].sort((a, b) => age(a) - age(b))[0]!;
 	if (!force && Date.now() - age(url) < WEEK) return "No speed check due";
+	if (!s.pagespeedKey && queue) return queue(url);
 	let vitals: Vitals | null = null;
 	let failure = "";
 	try {
@@ -355,6 +359,24 @@ export async function speedStep(ctx: PluginContext, force = false): Promise<stri
 	} satisfies HealthSummary);
 	if (failure) throw new Error(failure);
 	return `Checked ${pagePath(url)}`;
+}
+
+export async function importWorkerSpeed(ctx:PluginContext, sample:NonNullable<ProviderReport["speed"]>){
+ const {url,observedAt,vitals}=sample;
+ if(!ctx.site || new URL(url).origin!==ctx.site.url)return;
+ const state = (await ctx.kv.get<SpeedPages>(SPEED_STATE)) ?? {};
+ if(state[url] && state[url].checkedAt>=observedAt)return;
+ const found=speedIssues(url,vitals);
+ await saveIssues(ctx,"speed",found,url);
+ const next={...state,[url]:{checkedAt:observedAt,passed:!found.length}};
+ const judged=Object.values(next).filter(v=>v.passed!==null);
+ const issues=await queryAll(store(ctx).issues,{where:{level:"speed"}});
+ const source=vitals.source==="lab"?"Mobile PageSpeed score "+vitals.score+"/100":"CrUX mobile field data";
+ await ctx.kv.set(healthKey("speed"),{
+  updatedAt:observedAt, score:Math.round(100*judged.filter(r=>r.passed).length/judged.length),pages:judged.length,
+  counts:countByType(issues.map(r=>r.data)),note:source+" · "+pagePath(url)+" · "+observedAt.slice(0,10)
+ } satisfies HealthSummary);
+ await ctx.kv.set(SPEED_STATE,next);
 }
 
 /** Inspect posts that were never inspected first, then the ones checked longest ago. */

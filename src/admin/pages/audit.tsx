@@ -93,9 +93,11 @@ function Content({ data, busy, run }: { data: Views["health"]; busy: string; run
 							) : (
 								<Note>Not run yet.</Note>
 							)}
-							<Note>{item.note}</Note>
+							<Note>{item.level==="speed" && data.speedWorker ? "One mobile check per request. Results appear after the SEO worker runs." : item.note}</Note>
+							{item.level==="speed" && data.speedWorker && result?.note && <Note>{result.note}</Note>}
+							{item.level==="speed" && data.speedFailed && <Note>The last mobile check failed. Previous results are kept.</Note>}
 							<div className="flex flex-wrap gap-2">
-								<ActionButton id={item.action} busy={busy} run={run} primary size="sm">{item.label}</ActionButton>
+								<ActionButton id={item.action} busy={busy} run={run} primary size="sm">{item.level==="speed" && data.speedWorker ? "Request check" : item.label}</ActionButton>
 								{currentSite().network && <Button size="sm" variant={level === item.level ? "primary" : "secondary"} onClick={() => { setLevel(item.level); setType(""); }}>
 									Show issues
 								</Button>}

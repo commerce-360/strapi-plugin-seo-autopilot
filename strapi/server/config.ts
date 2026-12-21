@@ -71,7 +71,7 @@ export type Pilot = {
 	}[];
 	opportunities: { country: string; query: string; url: string; searchVolume: number | null }[];
 };
-export type Site = {
+export type Site = import("../../src/lib/worker").ProviderFeed & {
 	loadKeywords?: () => Promise<Pilot | null>;
 	providerConfigError?: boolean;
 	loadReports?: (strapi: Core.Strapi, view: string) => Promise<ReportSummary[]>;

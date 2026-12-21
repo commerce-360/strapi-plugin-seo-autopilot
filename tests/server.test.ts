@@ -531,7 +531,7 @@ test("worker reports drive native views and retain unsampled pages, scope and pr
 	assert.equal((await action(ctx, { action_id: "onpage_run" })).type, "success");
 	const sync = await action(ctx, { action_id: "sync_now" });
 	assert.match(sync.message, /Synced 1 pages and 1 queries/);
-	assert.equal((await view(ctx, { name: "health" }) as any).inspectionSource, "worker");
+	assert.equal(((await view(ctx, { name: "health" })) as any).inspectionSource, "worker");
 	const batch = await action(ctx, { action_id: "inspect_batch" });
 	assert.match(batch.message, /Imported 1 updated Google inspections/);
 	const pages: any = await view(ctx, { name: "sitePages" });
@@ -626,4 +626,51 @@ test("live HTML and provider crawls are distinct and scoped to the selected doma
 	const health: any = await view(ctx, { name: "health" });
 	assert.equal(health.summaries.crawl.score, 50);
 	assert.equal(health.summaries.crawl.counts.page_response, 1);
+});
+
+test("worker reports power settings, performance and manual speed checks without forwarding keys", async (t) => {
+	const { config, strapi } = await fixture(t);
+	const observedAt = new Date().toISOString();
+	const site = config.sites.alpha;
+	const queued: string[] = [];
+	site.requestSpeed = async (url) => {
+		queued.push(url);
+		return "Queued";
+	};
+	site.network = true;
+	site.loadProviders = async () => ({
+		observedAt,
+		analyticsAt: observedAt,
+		analyticsStatus: "measured",
+		speedConnected: true,
+		analytics: {
+			property: "34",
+			daily: [{ date: "2026-11-20", views: 54 }],
+			landings: [{ path: "/guides/a", keyEvents: 2, engagementRate: 0.75, sessions: 3 }],
+		},
+		speed: {
+			observedAt,
+			url: site.origin + "/guides/a",
+			vitals: { source: "lab", score: 95, inp: null, lcp: 3100, cls: 0.1 },
+		},
+	});
+	const ctx = context(strapi, config, "alpha");
+	await action(ctx, { action_id: "onpage_run" });
+	const settings: any = await view(ctx, { name: "settings" });
+	assert.equal(settings.values.analyticsDate, observedAt);
+	assert.equal(settings.saved.pagespeedKey, false);
+	const status: any = await view(ctx, { name: "health" });
+	assert.match(status.summaries.speed.note, /95\/100/);
+	assert.equal(status.summaries.speed.counts.slow_lcp, 1);
+	const perf: any = await view(ctx, { name: "performance" });
+	assert.equal(perf.ga4, true);
+	assert.equal(perf.views[0].views, 54);
+	assert.equal(perf.landingMetrics[0].sessions, 3);
+	const { speedStep } = await import("../src/services/health");
+	await speedStep(ctx);
+	assert.equal(queued.length, 0);
+	const request = await action(ctx, { action_id: "speed_run" });
+	assert.equal(request.message, "Queued");
+	assert.deepEqual(queued, [site.origin + "/guides/b"]);
+	assert.equal(((await view(context(strapi, config, "bravo"), { name: "performance" })) as any).ga4, false);
 });

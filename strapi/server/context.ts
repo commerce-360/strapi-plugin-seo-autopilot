@@ -125,8 +125,15 @@ export function context(strapi: Core.Strapi, config: Config, siteId: string, cro
 	const site = siteFor(config, siteId);
 	const db = strapi.db.connection;
 	const docs = documents(strapi, site);
+	let providers: ReturnType<NonNullable<Site["loadProviders"]>> | undefined;
 	return {
 		site: { url: site.origin },
+		...(site.loadProviders && !site.auditOnly && site.network
+			? {
+					loadProviders: () => (providers ??= site.loadProviders!()),
+					requestSpeed: site.requestSpeed,
+				}
+			: {}),
 		...(site.loadReports && !site.auditOnly
 			? {
 					searchFeed: {

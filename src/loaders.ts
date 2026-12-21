@@ -1,3 +1,5 @@
+import { importWorkerSpeed } from "./services/health";
+import { providerFeed } from "./lib/worker";
 /** The data behind each admin page. Reads storage only; nothing here calls a billed API. */
 import type { PluginContext } from "emdash";
 import { backlinkActivity } from "./lib/backlink-activity";
@@ -320,13 +322,16 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 			cachedOverview(ctx, s),
 		]);
 		const all = queries.map((r) => r.data);
+		const analytics=ga4Enabled(s)?null:(await providerFeed(ctx).loadProviders?.())?.analytics;
 		return {
+			analyticsWorker:Boolean(analytics),
+			landingMetrics:analytics?.landings,
 			gsc: gscEnabled(s) || Boolean(s.reportDate),
-			ga4: ga4Enabled(s),
+			ga4: ga4Enabled(s) || Boolean(analytics),
 			worker: Boolean(s.reportDate && !gscEnabled(s)),
 			syncedAt: synced?.at ?? "",
 			// Numbers cached for another property are not shown.
-			views: ga4Enabled(s) && views?.property === s.ga4PropertyId ? views.daily : null,
+			views: ga4Enabled(s) && views?.property === s.ga4PropertyId ? views.daily : analytics?.daily ?? null,
 			daily: daily ?? [],
 			bands: countBands(all.map((q) => q.position)),
 			domain,
@@ -414,6 +419,10 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 	},
 	health: async (ctx) => {
 		const db = store(ctx);
+		const worker = await providerFeed(ctx).loadProviders?.();
+		if (worker?.speed && !(await loadSettings(ctx)).pagespeedKey) {
+			await importWorkerSpeed(ctx, worker.speed);
+		}
 		const [summaries, issues, status, tracked, nodes, settings, crawl] = await Promise.all([
 			health(ctx),
 			queryAll(db.issues, {}, 900),
@@ -443,6 +452,8 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 					: !crawl.domain)),
 			},
 			tasks: status,
+			speedWorker: Boolean(worker?.speedConnected && !settings.pagespeedKey),
+			speedFailed: worker?.failedSpeed,
 			inspectionSource: gscEnabled(settings) ? "direct" : settings.reportDate || "searchFeed" in ctx ? "worker" : "unconfigured",
 			inspected: {
 				indexed: posts.filter((p) => p.data.index?.indexed).length,

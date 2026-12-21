@@ -1,3 +1,4 @@
+import { providerFeed } from "./worker";
 import type { PluginContext } from "emdash";
 import type { Settings } from "../types";
 import { IMAGE_GENERATION_KEY, readImageSettings } from "./image-providers";
@@ -49,6 +50,7 @@ const SETTINGS_KEYS = [
 /** Read current settings, including on installations with retired credentials. */
 export async function loadSettings(ctx: PluginContext): Promise<Settings> {
 	const stored = await readSettingsValues(ctx, SETTINGS_KEYS);
+	const remote = await providerFeed(ctx).loadProviders?.();
 	const report = (ctx as PluginContext & { searchFeed?: unknown }).searchFeed
 		? await ctx.kv.get<{source?: string; at: string}>("gsc:synced") : null;
 	const text = (key: string, fallback = "") => {
@@ -65,6 +67,10 @@ export async function loadSettings(ctx: PluginContext): Promise<Settings> {
 	const amount = (key: string) => Math.max(0, Number(stored.get(key)) || 0);
 	const day = stored.get("digestDay");
 	return {
+		analyticsDate: remote?.analytics ? remote.analyticsAt : undefined,
+		analyticsStatus:remote?.analyticsStatus,
+		speedWorkerDate:remote?.speedConnected ? remote.observedAt : undefined,
+		digestTransport:Boolean(ctx.email),
 		...(report?.source === "worker" ? {reportDate: report.at} : {}),
 		...readImageSettings(stored.get(IMAGE_GENERATION_KEY), { llmProvider: provider, llmBaseUrl }),
 		tregToken: text("tregToken"),
