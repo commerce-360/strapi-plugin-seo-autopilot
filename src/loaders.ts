@@ -443,6 +443,7 @@ const loaders: { [K in ViewName]: (ctx: PluginContext, jobId?: string) => Promis
 					: !crawl.domain)),
 			},
 			tasks: status,
+			inspectionSource: gscEnabled(settings) ? "direct" : settings.reportDate || "searchFeed" in ctx ? "worker" : "unconfigured",
 			inspected: {
 				indexed: posts.filter((p) => p.data.index?.indexed).length,
 				notIndexed: posts.filter((p) => p.data.index && !p.data.index.indexed).length,

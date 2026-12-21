@@ -531,7 +531,9 @@ test("worker reports drive native views and retain unsampled pages, scope and pr
 	assert.equal((await action(ctx, { action_id: "onpage_run" })).type, "success");
 	const sync = await action(ctx, { action_id: "sync_now" });
 	assert.match(sync.message, /Synced 1 pages and 1 queries/);
-	await action(ctx, { action_id: "inspect_batch" });
+	assert.equal((await view(ctx, { name: "health" }) as any).inspectionSource, "worker");
+	const batch = await action(ctx, { action_id: "inspect_batch" });
+	assert.match(batch.message, /Imported 1 updated Google inspections/);
 	const pages: any = await view(ctx, { name: "sitePages" });
 	assert.equal(pages.pages.length, 2);
 	assert.equal(pages.pages[0].entry.id, "a");

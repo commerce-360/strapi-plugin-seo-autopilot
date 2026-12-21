@@ -111,6 +111,22 @@ function Content({ data, busy, run }: { data: Views["health"]; busy: string; run
 				<Stat label="Indexed posts" value={data.inspected.indexed} />
 				<Stat label="Not indexed" value={data.inspected.notIndexed} note="Details on Performance" />
 				<Stat label="Not inspected yet" value={data.inspected.pending} />
+				<div className="flex flex-wrap items-center gap-2 md:col-span-3">
+					{data.inspectionSource === "unconfigured" ? (
+						<PageLink page="settings">Connect Google Search Console</PageLink>
+					) : (
+						<>
+							<ActionButton id="inspect_batch" busy={busy} run={run} size="sm">
+								{data.inspectionSource === "worker" ? "Reload inspections" : "Inspect next batch"}
+							</ActionButton>
+							<Note>
+								{data.inspectionSource === "worker"
+									? "Uses the latest stored results. The search worker schedules fresh inspections."
+									: "Checks up to five eligible URLs in Search Console, within the daily quota."}
+							</Note>
+						</>
+					)}
+				</div>
 			</div>}
 			<Card title={`${current.title} issues by type`}>
 				<DataTable

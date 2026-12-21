@@ -20,7 +20,7 @@ npm pack
 Run the following in your Strapi application, adjusting the path to the archive. Keep the archive available to your CI build if you use a file dependency.
 
 ```sh
-npm install ../strapi-plugin-seo-autopilot/strapi-plugin-seo-autopilot-0.3.0.tgz
+npm install ../strapi-plugin-seo-autopilot/strapi-plugin-seo-autopilot-0.3.1.tgz
 ```
 
 Merge the plugin entry into your existing `config/plugins.ts`. Replace the UID and field names with those from your collection type.
