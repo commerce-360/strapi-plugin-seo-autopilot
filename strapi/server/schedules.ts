@@ -4,7 +4,11 @@ import { duePublications } from "./publication";
 import { CRON, ensureSchedules } from "../../src/services/schedules";
 import { runTask } from "../../src/services/scheduler";
 import { context } from "./context";
+import { deliverWeekly } from "./weekly";
 import { collection } from "./store";
+
+// Skip provider-specific jobs entirely, including any changes to pending crawl state.
+const researchTasks = new Set(["ranks", "crawl", "keywords", "prompts", "backlinks", "queueResearch"]);
 
 export function scheduler(strapi: Core.Strapi, config: Config) {
 	const rules = new Map<string, string>();
@@ -39,6 +43,7 @@ export function scheduler(strapi: Core.Strapi, config: Config) {
 							setTimeout(resolve, (Object.keys(config.sites).indexOf(id) % 30) * 1400),
 						);
 					if (!config.sites[id]?.cron) return;
+					if (config.sites[id]?.manualTreg && researchTasks.has(name)) return;
 					const leases = collection(strapi.db.connection, id, "leases");
 					const old = await leases.getVersioned(name);
 					const minute = Math.floor(Date.now() / 60000);
@@ -47,7 +52,14 @@ export function scheduler(strapi: Core.Strapi, config: Config) {
 						!(await leases.compareAndSet(name, old?.revision ?? null, minute)).applied
 					)
 						return;
-					const ctx = context(strapi, config, id, forSite(id));
+					const ctx = context(strapi, config, id, forSite(id), true);
+					if (name === "digest" && config.sites[id]?.adminDigests) {
+						try {
+							await deliverWeekly(strapi, id, config.sites[id]!, ctx);
+						} catch {
+							strapi.log.warn("[seo-autopilot/" + id + "] Weekly report unavailable.");
+						}
+					}
 					if (name === "jobs") await duePublications(ctx);
 					await runTask(ctx, name);
 				};

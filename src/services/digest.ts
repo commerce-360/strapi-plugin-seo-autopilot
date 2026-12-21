@@ -19,7 +19,7 @@ interface Sent {
 	unindexed: string[];
 }
 
-export function digestText(domain: string, totals: Kpis | null, data: OpportunityData, previous: Sent | null) {
+export function digestText(domain: string, totals: Kpis | null, data: OpportunityData, previous: Sent | null, summaries: string[] = []) {
 	const decays = data.pages.filter((p) => p.status === "Decaying");
 	const unindexed = data.posts.filter((p) => p.data.index && !p.data.index.indexed);
 	const newDecays = decays.filter((p) => !previous?.decays.includes(p.path));
@@ -36,7 +36,7 @@ export function digestText(domain: string, totals: Kpis | null, data: Opportunit
 			`Average position: ${position(c.position)} (was ${position(p.position)})`,
 			"",
 		);
-	} else lines.push("No Search Console data yet.", "");
+	} else lines.push(...(summaries.length ? summaries : ["No Search Console data yet."]), "");
 	const section = (title: string, items: string[]) => lines.push(title, ...(items.length ? items : ["None."]), "");
 	const top = topOpportunities(findOpportunities(data), null, 5);
 	section("Top opportunities", top.map((o, i) => `${i + 1}. ${RULES[o.rule].title}: ${o.subject} — ${o.detail}${o.gain ? ` (+${number(o.gain)} clicks a month)` : ""}`));
@@ -66,7 +66,7 @@ async function deliver(ctx: PluginContext, s: Settings, subject: string, text: s
 /** Sends when today is the chosen weekday and nothing went out today. `force` sends now. */
 export async function runDigest(ctx: PluginContext, force = false): Promise<string> {
 	const s = await loadSettings(ctx);
-	if (!s.digestTo) return "Add a digest recipient in Settings";
+	if (!s.digestTo) return (await ctx.kv.get("strapi:weekly")) ? "Weekly report available in Settings." : "Add a digest recipient in Settings";
 	const today = new Date();
 	const previous = await ctx.kv.get<Sent>(SENT_KEY);
 	if (!force && (s.digestDay !== today.getUTCDay() || previous?.date === now().slice(0, 10))) return "No digest due";
