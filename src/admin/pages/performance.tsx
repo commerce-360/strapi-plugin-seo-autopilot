@@ -1,3 +1,4 @@
+import {Reports} from "../../../strapi/admin/reports";
 import { cost, CostLabel } from "../billing";
 import { KeywordLabel } from "../keyword-status";
 import { Badge, Button, Tabs } from "@cloudflare/kumo";
@@ -106,7 +107,8 @@ export function Performance() {
 				const selected = tab === "pages" ? data.pages.find((page) => page.path === openPage) : undefined;
 				return (
 					<>
-						<Analytics data={data} days={days} compare={compare} />
+						<Reports reports={data.reports}/>
+<Analytics data={data} days={days} compare={compare} />
 						<Card>
 							<div className="flex min-w-0 items-center justify-between gap-2">
 								<Tabs

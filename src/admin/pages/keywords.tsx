@@ -1,3 +1,4 @@
+import {SearchRows} from "../../../strapi/admin/reports";
 import { cost, CostLabel } from "../billing";
 import { Button, InputGroup, Select } from "@cloudflare/kumo";
 import { DownloadSimpleIcon, ListBulletsIcon, MagnifyingGlassIcon, PlusIcon, SparkleIcon, StarIcon, TrendUpIcon, TrophyIcon } from "@phosphor-icons/react";
@@ -27,7 +28,8 @@ export function Keywords() {
 		>
 			{(data) => (
 				<>
-					<Rankings data={data} busy={busy} run={run} />
+					<SearchRows reports={data.reports} kind="queries"/>
+<Rankings data={data} busy={busy} run={run} />
 					<Card title="Search intents">
 						<DataTable
 							columns={["Intent", "Keywords", "Clicks"]}

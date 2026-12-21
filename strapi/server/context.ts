@@ -1,3 +1,6 @@
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { Core } from "@strapi/strapi";
 import type { PluginContext } from "emdash";
@@ -17,6 +20,7 @@ export function settingsFor(db: Knex, id: string, config: Config) {
 	const site = siteFor(config, id);
 	const keys = Object.keys(site.collections);
 	const defaults = {
+		...site.defaults,
 		trackedCollections: keys.join(","),
 		draftCollection: keys.find((k) => site.collections[k].drafts) || keys[0],
 	};
@@ -38,7 +42,10 @@ export function settingsFor(db: Knex, id: string, config: Config) {
 	async function list() {
 		const { items } = await store.query();
 		const saved = Object.fromEntries(items.map((r) => [r.id, decrypt(r.id, r.data)]));
-		return Object.entries({ ...defaults, ...saved, ...site.settings }).map(([key, value]) => ({ key, value }));
+		return Object.entries({ ...defaults, ...saved, ...site.settings }).map(([key, value]) => ({
+			key,
+			value,
+		}));
 	}
 	return {
 		list,
@@ -56,7 +63,8 @@ export function settingsFor(db: Knex, id: string, config: Config) {
 					.split(",")
 					.map((v) => v.trim())
 					.filter(Boolean);
-				if (aliases.some((alias) => !keys.includes(alias))) throw new Error("Choose configured collections only");
+				if (aliases.some((alias) => !keys.includes(alias)))
+					throw new Error("Choose configured collections only");
 			}
 			if (!secret(key)) return store.set(key, value);
 			const iv = randomBytes(12);
@@ -125,12 +133,46 @@ export function context(strapi: Core.Strapi, config: Config, siteId: string, cro
 		storage: storage(db, siteId),
 		...docs,
 		cron,
+		media:
+			site.network && site.uploadImages
+				? {
+						async upload(filename: string, mime: string, bytes: ArrayBuffer) {
+							if (
+								!/^image\/(?:png|jpeg|webp)$/.test(mime) ||
+								!/^[a-zA-Z0-9_.-]+$/.test(filename) ||
+								bytes.byteLength > 10000000
+							)
+								throw new Error("Unsupported generated image");
+							const dir = await mkdtemp(join(tmpdir(), "seo-asset-"));
+							try {
+								const filepath = join(dir, "asset");
+								await writeFile(filepath, new Uint8Array(bytes));
+								const [asset] = await strapi
+									.plugin("upload")
+									.service("upload")
+									.upload({
+										data: { fileInfo: { name: filename } },
+										files: { filepath, originalFilename: filename, mimetype: mime, size: bytes.byteLength },
+									});
+								return {
+									mediaId: String(asset.id),
+									url: new URL(asset.url, strapi.config.get("server.url") || site.origin).href,
+								};
+							} finally {
+								await rm(dir, { recursive: true, force: true });
+							}
+						},
+					}
+				: undefined,
 		http: site.network ? httpFor(site) : undefined,
 		email:
 			site.network && site.useStrapiEmail
 				? {
 						async send({ subject, text }: { subject: string; text: string }) {
-							await strapi.plugin("email").service("email").send({ to: site.settings!.digestTo, subject, text });
+							await strapi
+								.plugin("email")
+								.service("email")
+								.send({ to: site.settings!.digestTo, subject, text });
 						},
 					}
 				: undefined,

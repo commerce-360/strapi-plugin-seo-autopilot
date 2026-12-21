@@ -23,7 +23,7 @@ export async function getEntry(ctx: PluginContext, collection: string, id: strin
 }
 
 /** Bounded to keep one request short. */
-export const MAX_ENTRIES = 200;
+export const MAX_ENTRIES = 20000;
 
 export interface PublishedEntry {
 	collection: string;

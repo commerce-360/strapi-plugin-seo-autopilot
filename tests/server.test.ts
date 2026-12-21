@@ -71,7 +71,9 @@ async function fixture(t: any) {
 		documents: () => ({
 			findMany: async ({ filters, fields, start, limit }: any) => {
 				assert.ok(!fields.includes("privateNotes"));
-				return entries.filter((row) => row.site === filters.site && row.publishedAt).slice(start, start + limit);
+				return entries
+					.filter((row) => row.site === filters.site && row.publishedAt)
+					.slice(start, start + limit);
 			},
 			findFirst: async ({
 				filters: {
@@ -81,7 +83,9 @@ async function fixture(t: any) {
 			}: any) =>
 				entries.find(
 					(r) =>
-						r.site === scope.site && r.documentId === where.documentId && (r.publishedAt || status === "draft"),
+						r.site === scope.site &&
+						r.documentId === where.documentId &&
+						(r.publishedAt || status === "draft"),
 				),
 			create: async ({ data, status }: any) => {
 				assert.equal(status, "draft");
@@ -150,8 +154,8 @@ test("keyset isolation, stable pages, conditional writes and spend increments", 
 	const first = await rows.query({ where: { count: { lt: 107 } }, orderBy: { count: "desc" }, limit: 100 });
 	assert.equal(first.items[0].data.count, 106);
 	assert.equal(
-		(await rows.query({ where: { count: { lt: 107 } }, orderBy: { count: "desc" }, cursor: first.cursor })).items
-			.length,
+		(await rows.query({ where: { count: { lt: 107 } }, orderBy: { count: "desc" }, cursor: first.cursor }))
+			.items.length,
 		7,
 	);
 	const revision = (await rows.getVersioned("10"))!.revision;
@@ -175,7 +179,10 @@ test("credentials are sealed per setting, omitted from views and optional for lo
 	assert.equal(settings.saved.llmApiKey, true);
 	assert.ok(!JSON.stringify(settings).includes(secret));
 	assert.equal(await settingsFor(db, "bravo", config).get("llmApiKey"), undefined);
-	await assert.rejects(settingsFor(db, "bravo", { sites: config.sites }).set("tregToken", secret), /encryption/);
+	await assert.rejects(
+		settingsFor(db, "bravo", { sites: config.sites }).set("tregToken", secret),
+		/encryption/,
+	);
 	await assert.rejects(adapter.set("trackedCollections", "unmapped"), /configured collections/);
 	assert.equal(ctx.http, undefined);
 	await assert.rejects(
@@ -222,7 +229,11 @@ test("stale and cancelled scheduled publications never release a changed draft",
 	await duePublications(ctx);
 	assert.equal(publishes(), 0);
 	await schedulePublication(ctx, site, payload);
-	await schedulePublication(ctx, site, { ...payload, time: null, expected: new Date(payload.time).toISOString() });
+	await schedulePublication(ctx, site, {
+		...payload,
+		time: null,
+		expected: new Date(payload.time).toISOString(),
+	});
 	assert.deepEqual(await ctx.kv.get("strapi:scheduled"), {});
 });
 test("recovery review handles large dynamic inventories, missing evidence and site boundaries", () => {
@@ -262,13 +273,18 @@ test("invalid host flags, invalid scopes and missing entries fail closed", async
 	assert.throws(() =>
 		validate({
 			sites: {
-				alpha: { ...site, collections: { articles: { ...site.collections.articles, scope: { $or: "test" } } } },
+				alpha: {
+					...site,
+					collections: { articles: { ...site.collections.articles, scope: { $or: "test" } } },
+				},
 			},
 		}),
 	);
 	assert.throws(() =>
 		validate({
-			sites: { alpha: { ...site, collections: { articles: { ...site.collections.articles, publish: true } } } },
+			sites: {
+				alpha: { ...site, collections: { articles: { ...site.collections.articles, publish: true } } },
+			},
 		}),
 	);
 	assert.throws(() => validate({ sites: { alpha: { ...site, useStrapiEmail: true } } }));
@@ -317,7 +333,9 @@ test("Google adapters use the selected property and keep provider errors out of 
 		assert.equal(payload.siteUrl, site.origin + "/");
 		assert.equal(payload.inspectionUrl, page);
 		if (calls === 2)
-			return Response.json({ inspectionResult: { indexStatusResult: { verdict: "PASS", googleCanonical: page } } });
+			return Response.json({
+				inspectionResult: { indexStatusResult: { verdict: "PASS", googleCanonical: page } },
+			});
 		return new Response("sensitive upstream content", { status: 403 });
 	});
 	const rows = await searchAnalytics(ctx, s, "mock", {
@@ -385,7 +403,10 @@ test("translations with the same document ID have separate audits and checklists
 	const { config, strapi } = await fixture(t);
 	const site = config.sites.alpha;
 	site.collections.articles.locale = "*";
+	validate(config);
+	site.collections.articles.drafts = true;
 	assert.throws(() => validate(config));
+	site.collections.articles.drafts = false;
 	site.auditOnly = true;
 	validate(config);
 	const docs = ["en", "pt-BR"].map((locale) => ({
@@ -419,4 +440,57 @@ test("translations with the same document ID have separate audits and checklists
 	};
 	await plugin.controllers.autopilot({ strapi }).editor(http);
 	assert.equal(http.body.data.entryId, "a@pt-BR");
+});
+test("projected article writes use only the selected site, locale and draft revision", async (t) => {
+	const { strapi, config } = await fixture(t);
+	const site = config.sites.alpha;
+	const m = site.collections.articles;
+	delete m.scope;
+	m.locale = "*";
+	m.drafts = true;
+	m.publish = true;
+	const calls: string[] = [];
+	m.projection = {
+		filters: { site: "alpha" },
+		populate: {},
+		body: (row) => String(row.body),
+		defaultLocale: "en",
+		draft: async (values) => ({ title: values.title, site: "alpha" }),
+		beforePublish: async (id, locale) => {
+			calls.push(id + "@" + locale);
+		},
+	};
+	validate(config);
+	strapi.documents = () => ({
+		async findFirst({ filters, locale }: any) {
+			assert.deepEqual(filters.$and[0], { site: "alpha" });
+			return filters.$and[1].documentId === "example" && ["en", "fr"].includes(locale)
+				? { documentId: "example", locale, title: locale, body: "test", updatedAt: "v1" }
+				: null;
+		},
+		async create({ locale, status, data }: any) {
+			assert.equal(locale, "en");
+			assert.equal(status, "draft");
+			assert.equal(data.site, "alpha");
+			return { documentId: "example", locale };
+		},
+		async publish({ documentId, locale }: any) {
+			calls.push(documentId + "@" + locale);
+		},
+	});
+	const { content } = documents(strapi, site);
+	assert.equal((await content.create("articles", { site: "bravo", title: "Example" }))?.id, "example@en");
+	await assert.rejects(content.publish("articles", "example@fr", { _rev: "old" }));
+	await assert.rejects(content.publish("articles", "outside@fr", { _rev: "v1" }));
+	await assert.rejects(content.publish("articles", "example@*", { _rev: "v1" }));
+	await content.publish("articles", "example@fr", { _rev: "v1" });
+	assert.deepEqual(calls, ["example@fr", "example@fr"]);
+});
+
+test("audits enroll every page on a site larger than the former 200-page cap", async (t) => {
+	const { entries, ctx } = await fixture(t);
+	for (let i = 0; i < 203; i++) entries.push({ ...entries[0], slug: "item-" + i, documentId: "item-" + i });
+	assert.equal((await action(ctx, { action_id: "onpage_run" })).message, "Checked 205 page(s)");
+	const data: any = await view(ctx, { name: "performance" });
+	assert.equal(data.posts.length, 205);
 });

@@ -57,7 +57,7 @@ export function Audit() {
 			{(data) => (
 				<>
 					<SiteAuditDashboard data={data} />
-					<details className="sa-audit-tools">
+					<details className="sa-audit-tools" open>
 						<summary className="cursor-pointer text-sm font-medium text-kumo-default">On-page, crawl, speed, and internal-link tools</summary>
 						<div className="mt-4 flex flex-col gap-6">
 							<Content data={data} busy={busy} run={run} />
