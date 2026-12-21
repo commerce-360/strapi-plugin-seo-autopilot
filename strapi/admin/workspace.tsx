@@ -67,10 +67,15 @@ export default function Workspace() {
 					</small>
 					<a
 						href={pageHref(site.network ? "dashboard" : "audit")}
-						aria-current={page !== "inventory" ? "page" : undefined}
+						aria-current={page !== "inventory" && page !== "setup" ? "page" : undefined}
 					>
 						{site.auditOnly ? "Page audit" : "Workspace"}
 					</a>
+					{!site.auditOnly && (
+						<a href={pageHref("setup")} aria-current={page === "setup" ? "page" : undefined}>
+							Setup
+						</a>
+					)}
 					<a href={pageHref("inventory")} aria-current={page === "inventory" ? "page" : undefined}>
 						Index recovery
 					</a>

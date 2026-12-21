@@ -1,13 +1,16 @@
+import Tools from "./tools";
 import { useState } from "react";
 
 import type { PostChecklistSection } from "../../src/ui/post-checklist-types";
 import { request } from "./client";
 
 export default function Panel({
+	tools,
 	site,
 	collection,
 	entryId,
 }: {
+	tools?: boolean;
 	site: string;
 	collection: string;
 	entryId: string;
@@ -27,7 +30,9 @@ export default function Panel({
 			}>("checklist", { collection, entryId }, site);
 			setChecks(data.checks);
 			if (data.proposal)
-				setProposal([data.proposal.metaDescription, ...data.proposal.missing.map((m) => m.heading)].join("\n"));
+				setProposal(
+					[data.proposal.metaDescription, ...data.proposal.missing.map((m) => m.heading)].join("\n"),
+				);
 			setText("Saved content · " + site);
 		} catch {
 			setText("Could not load the SEO checklist.");
@@ -42,6 +47,15 @@ export default function Panel({
 			>
 				Check saved content
 			</button>
+			{tools && (
+				<Tools
+					{...{ site, collection, entryId }}
+					show={(rows) => {
+						setText("");
+						setChecks(rows);
+					}}
+				/>
+			)}
 			<p role="status">{text}</p>
 			{checks.map(({ title, rows }) => (
 				<details key={title}>

@@ -55,7 +55,9 @@ export function documents(strapi: Core.Strapi, site: Site) {
 				(key) =>
 					!Object.hasOwn(attributes, key) ||
 					attributes[key].private ||
-					!["string", "uid", "enumeration", "integer", "boolean", "biginteger"].includes(attributes[key].type),
+					!["string", "uid", "enumeration", "integer", "boolean", "biginteger"].includes(
+						attributes[key].type,
+					),
 			)
 		) {
 			throw new Error("Use a non-private scalar field for the site scope");
@@ -65,7 +67,9 @@ export function documents(strapi: Core.Strapi, site: Site) {
 		const locale = m.locale ? { locale: m.locale } : {};
 		const options = {
 			...locale,
-			fields: [...new Set([...selected, ...(m.locale === "*" ? ["locale"] : []), "updatedAt", "publishedAt"])],
+			fields: [
+				...new Set([...selected, ...(m.locale === "*" ? ["locale"] : []), "updatedAt", "publishedAt"]),
+			],
 			filters: m.projection?.filters ?? m.scope ?? {},
 			...(m.projection ? { populate: m.projection.populate } : {}),
 		};
@@ -155,9 +159,18 @@ export function documents(strapi: Core.Strapi, site: Site) {
 	}
 	function writable(alias: string, publishing = false) {
 		const obj = mapping(alias);
-		if (site.auditOnly || obj.m.projection || !obj.drafts || !obj.m.drafts || (publishing && !obj.m.publish))
+		if (
+			site.auditOnly ||
+			(obj.m.projection && !obj.m.projection.draft) ||
+			!obj.drafts ||
+			!obj.m.drafts ||
+			(publishing && !obj.m.publish)
+		)
 			throw new Error("This collection requires manual review in Strapi");
-		if (!obj.readable(obj.fields.body) || !["text", "richtext"].includes(obj.attributes[obj.fields.body].type)) {
+		if (
+			!obj.m.projection &&
+			(!obj.readable(obj.fields.body) || !["text", "richtext"].includes(obj.attributes[obj.fields.body].type))
+		) {
 			throw new Error("Writable mappings require a text or richtext body");
 		}
 		return obj;
@@ -172,28 +185,53 @@ export function documents(strapi: Core.Strapi, site: Site) {
 		}
 		return { ...data, ...m.scope };
 	}
+	function address(m: Mapping, id: string) {
+		if (m.locale !== "*") return { documentId: id, ...(m.locale ? { locale: m.locale } : {}) };
+		const [documentId, locale, ...extra] = id.split("@");
+		if (!documentId || !locale || extra.length || !/^[a-zA-Z0-9-]+$/.test(locale))
+			throw new Error("Specify one document locale");
+		return { documentId, locale };
+	}
 	async function create(alias: string, data: Record<string, unknown>) {
-		const { api, locale } = writable(alias);
-		return project(alias, await api.create({ ...locale, status: "draft", data: toFields(alias, data) }));
+		const { api, m, locale } = writable(alias);
+		const result = await api.create({
+			...(m.locale === "*" ? { locale: m.projection!.defaultLocale } : locale),
+			status: "draft",
+			data: m.projection ? await m.projection.draft!(data) : toFields(alias, data),
+		});
+		if (!m.projection) return project(alias, result);
+		const item = await find(
+			alias,
+			m.locale === "*" ? result.documentId + "@" + result.locale : result.documentId,
+		);
+		if (!item) throw new Error("Created draft is outside the website");
+		return item;
 	}
 	async function update(alias: string, id: string, data: Record<string, unknown>) {
-		const { api, locale } = writable(alias);
+		const { api, m } = writable(alias);
 		if (!(await find(alias, id))) throw new Error("Draft not found on this site");
-		return project(
-			alias,
-			await api.update({ ...locale, documentId: id, status: "draft", data: toFields(alias, data) }),
-		);
+		const result = await api.update({
+			...address(m, id),
+			status: "draft",
+			data: m.projection ? await m.projection.draft!(data, id) : toFields(alias, data),
+		});
+		return m.projection ? find(alias, id) : project(alias, result);
 	}
 	async function getVersioned(alias: string, id: string) {
 		const item = await find(alias, id);
 		return item && { item, _rev: item.updatedAt };
 	}
 	async function publish(alias: string, id: string, opts: { _rev: string }) {
-		const { api, locale } = writable(alias, true);
+		const { api, m } = writable(alias, true);
 		const draft = await find(alias, id);
 		if (!draft || !opts._rev || draft.updatedAt !== opts._rev)
 			throw new Error("The draft changed. Review it again.");
-		return api.publish({ ...locale, documentId: id });
+		const target = address(m, id);
+		await m.projection?.beforePublish?.(target.documentId, target.locale);
+		return api.publish(target);
 	}
-	return { schema: { getCollection }, content: { list, get, getPublicUrl, getVersioned, create, update, publish } };
+	return {
+		schema: { getCollection },
+		content: { list, get, getPublicUrl, getVersioned, create, update, publish },
+	};
 }

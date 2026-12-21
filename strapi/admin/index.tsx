@@ -23,8 +23,16 @@ function Icon() {
 	);
 }
 
-type Match = { site: string; collection: string; entryId: string };
-function EditorPanel({ model, documentId, document }: { model: string; documentId?: string; document?: object }) {
+type Match = { tools?: boolean; site: string; collection: string; entryId: string };
+function EditorPanel({
+	model,
+	documentId,
+	document,
+}: {
+	model: string;
+	documentId?: string;
+	document?: object;
+}) {
 	const { allowedActions } = useRBAC(permissions);
 	const locale =
 		document && "locale" in document && typeof document.locale === "string" ? document.locale : undefined;

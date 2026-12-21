@@ -63,16 +63,16 @@ export default ({ env }) => ({
 ## Mapping sites
 
 - Give each site a stable ID. Settings, jobs, reports and monthly usage are stored by site ID in `seo_autopilot_records`. Changing an ID starts a separate history.
-- For shared collections add a scalar equality filter such as `scope: { site: 'primary' }` to each mapping. Without a scope the whole collection is in scope. Use `locale: 'en'` for a specific locale. For a localized collection in audit-only mode, set `locale: '*'` to include translations with distinct checklist entries and editor links.
+- For shared collections add a scalar equality filter such as `scope: { site: 'primary' }` to each mapping. Without a scope the whole collection is in scope. Use `locale: 'en'` for a specific locale. For a localized collection, set `locale: '*'` to include translations with distinct checklist entries and editor links.
 - Paths start with a slash and support `{slug}` and `{id}`. Map public, top-level fields only. Text and Markdown bodies are supported. Strapi Blocks are converted to text for inspection only. Dynamic zones and relations need their own projection.
-- The interactive article audit checks up to 200 published entries across five mapped collections per run. A partial result is marked. Only the first 20 new posts per audit enter rank tracking, with further registrations on later runs and publish events.
+- The interactive article audit checks up to 20,000 published entries across five mapped collections per run. A partial result is marked. The audit registers all newly discovered pages in batches. Paid rank tracking remains a separate choice.
 - To allow writing, enable Draft & Publish in Strapi and set `drafts: true` on a collection with a text or richtext body. Additional required fields must have defaults or be supplied by the mapping. Set `publish: true` separately to allow releases. Scheduled updates require cron and an existing published entry. A changed draft cancels a pending scheduled update.
 
 ## Read-only host integrations
 
 Set `auditOnly: true` to allow local audits and report views while disabling scheduling, provider calls, automatic publish tracking and all other action endpoints. The audit stores its results in the plugin table. Leave network, cron, drafts and publishing disabled.
 
-For dynamic zones or a site relation, a collection can supply a server-side `projection` with Document Service `filters`, `populate` and a synchronous `body(entry)` function returning the public copy as text or Markdown. This replaces `scope`. Use narrow filters and return only intended visible content. The plugin never writes a projected entry.
+For dynamic zones or a site relation, a collection can supply a server-side `projection` with Document Service `filters`, `populate` and a synchronous `body(entry)` function returning the public copy as text or Markdown. This replaces `scope`. Use narrow filters and return only intended visible content. For structured writes, supply an explicit draft adapter and enable drafts. A localized writer needs a concrete defaultLocale. beforePublish can enforce host constraints before any release.
 
 A site can also define `async loadInspections(strapi)` to read existing evidence from its CMS. Return `{ current, previous?, note? }` with snapshots in the format below, or `null` if none are available. The admin receives only the normalized comparison and optional display note. An explicit `inventoryFile` takes precedence.
 
@@ -109,6 +109,10 @@ Each file may contain up to 20,000 unique URLs and 32 MiB. Supply canonical URLs
 
 ## Development
 
-The Strapi adapter lives in [strapi/](strapi), the original services and React pages in [src/](src), and the SQLite integration tests in [tests/](tests). The build bundles the plugin into server and lazy admin entry points. EmDash packages provide development types only. The editor integration reads saved entries and shows review suggestions. EmDash's unsaved editor patches and inline image generation are outside this port.
+The Strapi adapter lives in [strapi/](strapi), the original services and React pages in [src/](src), and the SQLite integration tests in [tests/](tests). The build bundles the plugin into server and lazy admin entry points. EmDash packages provide development types only. The editor integration checks saved content and current drafts. SEO tools let administrators request suggestions, apply edits to the open form, compare competitors, and search or generate draft images. Set uploadImages on connected sites to use the Strapi media library. An editorBody adapter can read structured form data and editorPatch can map body changes back to components. Saving and publishing are separate actions.
+
+## Multi-site workspaces
+
+Set discover(strapi) to return a server-side map of website IDs to site configurations during startup and when the selector loads. Use identifySite(strapi, uid, documentId) to scope editor and tracking events. A site can supply loadReports(strapi, view) for measured search totals and page or query tables. Use defaults for editable initial settings and settings for enforced values. Connected sites open on Overview and retain Setup in the header. The selected site controls credentials, stored results and schedules.
 
 See [UPSTREAM.md](UPSTREAM.md) for the original project's background and screenshots. Follow this README for Strapi installation. The upstream [MIT license](LICENSE) and attribution are preserved.

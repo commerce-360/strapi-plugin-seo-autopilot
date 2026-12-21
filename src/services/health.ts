@@ -205,7 +205,7 @@ export async function runOnPage(ctx: PluginContext): Promise<string> {
 		note: notes.filter(Boolean).join(" ") || undefined,
 	};
 	await ctx.kv.set(healthKey("onpage"), summary);
-	await registerEntries(ctx, entries, new Set(keywords.keys()));
+	await registerEntries(ctx, entries);
 	return `Checked ${entries.length} page(s)`;
 }
 

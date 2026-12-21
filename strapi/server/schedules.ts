@@ -33,10 +33,19 @@ export function scheduler(strapi: Core.Strapi, config: Config) {
 				if (rules.get(key) === schedule) return;
 				cancel(key);
 				const task = async () => {
+					// Stagger domains within a minute on shared installations.
+					if (config.discover)
+						await new Promise((resolve) =>
+							setTimeout(resolve, (Object.keys(config.sites).indexOf(id) % 30) * 1400),
+						);
+					if (!config.sites[id]?.cron) return;
 					const leases = collection(strapi.db.connection, id, "leases");
 					const old = await leases.getVersioned(name);
 					const minute = Math.floor(Date.now() / 60000);
-					if (old?.value >= minute || !(await leases.compareAndSet(name, old?.revision ?? null, minute)).applied)
+					if (
+						old?.value >= minute ||
+						!(await leases.compareAndSet(name, old?.revision ?? null, minute)).applied
+					)
 						return;
 					const ctx = context(strapi, config, id, forSite(id));
 					if (name === "jobs") await duePublications(ctx);
@@ -50,8 +59,10 @@ export function scheduler(strapi: Core.Strapi, config: Config) {
 	return {
 		forSite,
 		async start() {
+			for (const key of [...rules.keys()]) if (!config.sites[key.split(":")[1]]?.cron) cancel(key);
 			for (const [id, site] of Object.entries(config.sites)) {
-				if (site.cron) await ensureSchedules(context(strapi, config, id, forSite(id)));
+				if (site.cron && !rules.has(prefix(id) + "jobs"))
+					await ensureSchedules(context(strapi, config, id, forSite(id)));
 			}
 		},
 		stop() {

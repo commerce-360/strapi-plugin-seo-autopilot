@@ -10,12 +10,12 @@ export interface PostInfo {
 	title: string;
 }
 
-/** Posts added per run, to keep one invocation short. */
-const REGISTER_LIMIT = 20;
-
 /** Hook events carry fields either flat or under `data`, depending on the caller. */
 export function postInfo(content: Record<string, unknown>): PostInfo {
-	const data = (typeof content.data === "object" && content.data ? content.data : content) as Record<string, unknown>;
+	const data = (typeof content.data === "object" && content.data ? content.data : content) as Record<
+		string,
+		unknown
+	>;
 	const text = (value: unknown) => (typeof value === "string" ? value : "");
 	return {
 		id: text(content.id),
@@ -38,12 +38,28 @@ export async function register(ctx: PluginContext, collection: string, post: Pos
 	const url = await publicUrl(ctx, collection, post);
 	if (existing) {
 		// A republished post is inspected again soon.
-		await tracked.put(key, { ...existing, slug: post.slug, url, title: post.title || existing.title, inspectedAt: "" });
+		await tracked.put(key, {
+			...existing,
+			slug: post.slug,
+			url,
+			title: post.title || existing.title,
+			inspectedAt: "",
+		});
 		return false;
 	}
 	// Set when the Writer saved this draft. Otherwise the next Search Console sync fills in the top query.
 	const hint = await ctx.kv.get<string>(`keyword:${key}`);
-	const entry: TrackedPost = {
+	await tracked.put(key, initial(collection, post, url, hint));
+	return true;
+}
+
+function initial(
+	collection: string,
+	post: PostInfo,
+	url: string,
+	hint: string | null | undefined,
+): TrackedPost {
+	return {
 		collection,
 		entryId: post.id,
 		slug: post.slug,
@@ -61,20 +77,35 @@ export async function register(ctx: PluginContext, collection: string, post: Pos
 		createdAt: now(),
 		lastCheckedAt: "",
 	};
-	await tracked.put(key, entry);
-	return true;
 }
 
 /** Add published posts that have no record yet, and complete records from older versions. */
-export async function registerEntries(ctx: PluginContext, entries: PublishedEntry[], known: Set<string>): Promise<number> {
-	const missing = entries.filter((item) => !known.has(`${item.collection}:${item.entry.id}`)).slice(0, REGISTER_LIMIT);
-	for (const item of missing) {
-		await register(ctx, item.collection, { id: item.entry.id, slug: item.entry.slug ?? "", title: entryTitle(item) });
-	}
+export async function registerEntries(ctx: PluginContext, entries: PublishedEntry[]): Promise<number> {
 	const { tracked } = store(ctx);
-	const stored = await tracked.getMany(entries.map((item) => `${item.collection}:${item.entry.id}`));
+	const stored = await tracked.getMany(entries.map((item) => item.collection + ":" + item.entry.id));
+	const missing = entries.filter((item) => !stored.has(item.collection + ":" + item.entry.id));
+	for (let n = 0; n < missing.length; n += 50) {
+		const batch = missing.slice(n, n + 50);
+		const rows = await Promise.all(
+			batch.map(async (item) => {
+				const id = item.collection + ":" + item.entry.id;
+				const hint = await ctx.kv.get<string>("keyword:" + id);
+				return {
+					id,
+					data: initial(
+						item.collection,
+						{ id: item.entry.id, slug: item.entry.slug ?? "", title: entryTitle(item) },
+						ctx.url(item.path),
+						hint,
+					),
+				};
+			}),
+		);
+		await tracked.putMany(rows);
+	}
 	// Records written before 0.3.0 lack the fields the new queries filter on.
 	const old = [...stored].filter(([, data]) => data.inspectedAt === undefined);
-	for (const [id, data] of old) await tracked.put(id, { ...data, tracking: false, taskId: "", inspectedAt: "" });
+	for (const [id, data] of old)
+		await tracked.put(id, { ...data, tracking: false, taskId: "", inspectedAt: "" });
 	return missing.length;
 }

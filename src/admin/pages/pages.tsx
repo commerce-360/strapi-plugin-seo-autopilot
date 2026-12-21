@@ -1,3 +1,4 @@
+import {SearchRows} from "../../../strapi/admin/reports";
 import { Button, DropdownMenu, Input, Select } from "@cloudflare/kumo";
 import { KeywordLabel } from "../keyword-status";
 import { ArrowSquareOutIcon, FileTextIcon, GlobeIcon, MagnifyingGlassIcon, SparkleIcon, TrendUpIcon } from "@phosphor-icons/react";
@@ -39,7 +40,8 @@ function Site({ data, busy, run }: SitePagesProps) {
 	const hasSearch = data.daily.length > 0;
 	return (
 		<>
-			<div className="sa-grid4">
+			<SearchRows reports={data.reports} kind="pages"/>
+<div className="sa-grid4">
 				<Kpi
 					tone="blue"
 					icon={FileTextIcon}

@@ -7,6 +7,17 @@ export type Mapping = {
 		filters: Record<string, unknown>;
 		populate: Record<string, unknown>;
 		body: (entry: Record<string, unknown>) => string;
+		// Only the host can assemble a valid record for a structured content type.
+		draft?: (values: Record<string, unknown>, documentId?: string) => Promise<Record<string, unknown>>;
+		editorBody?: (entryId: string, fields: Record<string, unknown>) => Promise<string>;
+		editorPatch?: (
+			before: string,
+			after: string,
+			fields: Record<string, unknown>,
+			entryId: string,
+		) => Promise<Record<string, unknown>>;
+		beforePublish?: (documentId: string, locale?: string) => Promise<void>;
+		defaultLocale?: string;
 	};
 	uid: string;
 	path: string;
@@ -20,7 +31,29 @@ export type Mapping = {
 	drafts?: boolean;
 	publish?: boolean;
 };
+export type ReportMetric = {
+	url: string;
+	query?: string;
+	clicks: number;
+	impressions: number;
+	ctr: number;
+	position: number | null;
+};
+export type ReportSummary = {
+	pages?: ReportMetric[];
+	queries?: ReportMetric[];
+	queryPeriod?: string;
+	engine: string;
+	start: string;
+	end: string;
+	clicks: number | null;
+	impressions: number | null;
+	ctr: number | null;
+	position: number | null;
+	availability: string;
+};
 export type Site = {
+	loadReports?: (strapi: Core.Strapi, view: string) => Promise<ReportSummary[]>;
 	auditOnly?: boolean;
 	loadInspections?: (
 		strapi: Core.Strapi,
@@ -30,12 +63,21 @@ export type Site = {
 	inventoryFile?: string;
 	previousInventoryFile?: string;
 	settings?: Record<string, string | number>;
+	defaults?: Record<string, string | number>;
+	uploadImages?: boolean;
+
 	allowOrigins?: string[];
 	network?: boolean;
 	cron?: boolean;
 	useStrapiEmail?: boolean;
 };
-export type Config = { sites: Record<string, Site>; encryptionKey?: string };
+export type Config = {
+	sites: Record<string, Site>;
+	encryptionKey?: string;
+	discover?: (strapi: Core.Strapi) => Promise<Record<string, Site>>;
+	credentialKey?: (strapi: Core.Strapi) => string | undefined;
+	identifySite?: (strapi: Core.Strapi, uid: string, id: string) => Promise<string | undefined>;
+};
 export const defaults: Config = { sites: {} };
 
 export function validate(config: Config) {
@@ -59,7 +101,11 @@ export function validate(config: Config) {
 			if (u.origin !== origin || u.protocol !== "https:") throw new Error("Configure an exact HTTPS origin");
 		}
 		for (const [alias, m] of Object.entries(site.collections)) {
-			if (!/^[a-z][a-z0-9-]*$/.test(alias) || !/^api::[\w-]+\.[\w-]+$/.test(m.uid) || !/^\/(?!\/)/.test(m.path))
+			if (
+				!/^[a-z][a-z0-9-]*$/.test(alias) ||
+				!/^api::[\w-]+\.[\w-]+$/.test(m.uid) ||
+				!/^\/(?!\/)/.test(m.path)
+			)
 				throw new Error("Invalid SEO collection mapping");
 			if ([m.drafts, m.publish].some((flag) => flag !== undefined && typeof flag !== "boolean"))
 				throw new Error("Set collection permissions to true or false");
@@ -76,15 +122,23 @@ export function validate(config: Config) {
 					))
 			)
 				throw new Error("Use simple equality fields for the site scope");
-			if (m.locale === "*" && !site.auditOnly) throw new Error("All-locale reads require audit-only mode");
-			if ((m.projection || site.auditOnly) && (m.drafts || m.publish))
+			if (m.locale === "*" && m.drafts && !m.projection?.defaultLocale)
+				throw new Error("Set a default locale for localized drafts");
+			if (
+				((m.projection && typeof m.projection.draft !== "function") || site.auditOnly) &&
+				(m.drafts || m.publish)
+			)
 				throw new Error("Read-only mappings cannot write drafts or publish");
 			if (
 				m.projection &&
-				(m.scope || !m.projection.filters || typeof m.projection.body !== "function" || !m.projection.populate)
+				(m.scope ||
+					!m.projection.filters ||
+					typeof m.projection.body !== "function" ||
+					!m.projection.populate)
 			)
 				throw new Error("Invalid read-only projection");
-			if (m.publish && !m.drafts) throw new Error("Publishing requires an explicitly writable draft collection");
+			if (m.publish && !m.drafts)
+				throw new Error("Publishing requires an explicitly writable draft collection");
 		}
 	}
 }

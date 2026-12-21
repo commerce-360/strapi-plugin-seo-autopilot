@@ -165,6 +165,7 @@ export interface ContentRow {
 
 export interface Views {
 	home: {
+ reports?:import('../strapi/server/config').ReportSummary[];
 		setupFinished: boolean;
 		gsc: boolean;
 		syncedAt: string;
@@ -179,6 +180,7 @@ export interface Views {
 		mentions: { total: number; positive: number; neutral: number; negative: number; recent: MentionRow[]; configured: boolean; /** Publish dates, for the change against the previous period. */ dates: string[] };
 	};
 	rankings: {
+		reports?:import('../strapi/server/config').ReportSummary[];
 		intents: IntentTotal[];
 		gsc: boolean;
 		syncedAt: string;
@@ -195,6 +197,7 @@ export interface Views {
 		hasDfs: boolean;
 	};
 	sitePages: {
+		reports?:import('../strapi/server/config').ReportSummary[];
 		gsc: boolean;
 		syncedAt: string;
 		daily: DailyTotal[];
@@ -318,6 +321,7 @@ export interface Views {
 	/** Null when GA4 is not set up. */
 	live: { users: number | null };
 	performance: {
+ reports?:import('../strapi/server/config').ReportSummary[];
 		gsc: boolean;
 		ga4: boolean;
 		syncedAt: string;

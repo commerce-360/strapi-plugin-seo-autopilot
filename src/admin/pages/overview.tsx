@@ -1,6 +1,5 @@
-import { currentSite } from "../../../strapi/admin/client";
+import {Reports} from "../../../strapi/admin/reports";
 import { ChartLineUpIcon, ChatsIcon, LightbulbIcon, MagnifyingGlassIcon, SparkleIcon, TrendUpIcon, TrophyIcon, WarningIcon } from "@phosphor-icons/react";
-import { useEffect } from "react";
 import { compact, day, number, percent } from "../../lib/format";
 import { bucket, change, periodStart, totals, windows } from "../../lib/dash";
 import type { HistoryRow } from "../../types";
@@ -16,13 +15,8 @@ type Data = Views["home"];
 
 export function Overview() {
 	const { data, error, busy, run } = useView("home");
-	// First use starts in the setup guide.
-	const setUp = currentSite().network && data?.setupFinished === false;
-	useEffect(() => {
-		if (setUp) goTo("setup");
-	}, [setUp]);
 	return (
-		<Page range data={setUp ? undefined : data} error={error}>
+		<Page range data={data} error={error}>
 			{(data) => <Home data={data} busy={busy} run={run} />}
 		</Page>
 	);
@@ -56,7 +50,8 @@ function Home({ data, busy, run }: { data: Data; busy: string; run: Run }) {
 	const kpi = (tone: Tone) => ({ tone });
 	return (
 		<>
-			<div className="sa-grid4">
+			<Reports reports={data.reports}/>
+<div className="sa-grid4">
 				<Kpi
 					{...kpi("blue")}
 					icon={MagnifyingGlassIcon}
